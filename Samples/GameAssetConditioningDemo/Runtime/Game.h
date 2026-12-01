@@ -120,8 +120,8 @@ private:
     std::unique_ptr<DirectX::SpriteBatch>    m_spriteBatch;
 
     // DirectStorage objects
-    ComPtr<IDStorageFactory>                 m_dsFactory;
-    ComPtr<IDStorageQueue2>                  m_dsQueue;
+    ComPtr<IDStorageFactory1>                m_dsFactory;
+    ComPtr<IDStorageQueue4>                  m_dsQueue;
     ComPtr<IDStorageFile>                    m_dsFile;
 
     Parameter                                m_parameter;

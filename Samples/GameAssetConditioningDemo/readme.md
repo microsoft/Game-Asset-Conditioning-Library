@@ -8,14 +8,12 @@ Texture data is divided into chunks and loaded in parallel.
 
 # Build
 
-You need to build GACL first before building the demo.
+You need to build GACL first before building the demo.  The runtime requires DirectStorage 1.4 or later for CreateQueue1; vcpkg installs the version pinned by the dstorage overlay.
 
 1. Build [gacl.sln](../../gacl.sln) at first (debug/release).
 2. Open [GameAssetConditioningDemo.sln](GameAssetConditioningDemo.sln)
-3. Confirm NuGet DirectStorage version >= 1.4 in Runtime project.
-4. Run `nuget restore GameAssetConditioningDemo.sln` to ensure that nuget dependencies are fetched for the project.
-5. Build and run Condition project to create archive files.
-6. Build and run Runtime project to load archive files and render them.
+3. Build and run Condition project to create archive files.
+4. Build and run Runtime project to load archive files and render them.
 
 # Usage
 
@@ -72,6 +70,8 @@ Runtime.exe <archive file> [-gpu-decompression { 0 | 1 }]
 ![Screenshot of Runtime Application](runtime2.png)
 
 In this application, blocks divided into chunks for each texture are enqueued consecutively.
+
+Condition applies GACL shuffle transforms and Zstd compression; Runtime uses DirectStorage 1.4 or later to decompress each chunk and reverse its recorded GACL transform.
 
 This application displays the compression rate and the time it took to load.
 
