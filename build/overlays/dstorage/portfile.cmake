@@ -1,4 +1,4 @@
-# This port overlay is set to a preview instead of the last release build.
+# Overlay port for dstorage 1.4.0, which the vcpkg builtin registry doesn't provide yet.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/gacl-nuget.cmake")
 
@@ -6,15 +6,13 @@ include("${CMAKE_CURRENT_LIST_DIR}/../cmake/gacl-nuget.cmake")
 # these DLLs don't link with a CRT.
 set(VCPKG_POLICY_DLLS_IN_STATIC_LIBRARY enabled)
 
-# We use an overlay here to get the preview release instead of the last production release.
-set(PREVIEW "-preview1-2603.504")
-
-set(_SHA512 2ab4f0f2f6ebe41f8102b60d02c6db655b62e51dd0b1bf5d4a7d1cbfc0069b06541beb721adf0d98a0384c41456e7cd284716baf358c84589258770bf674fb0e)
-set(_FILENAME "directstorage.${VERSION}${PREVIEW}.zip")
+# DirectStorage 1.4.0 adds IDStorageFactory1::CreateQueue1.
+set(_SHA512 9405c8d9e03f924428669fa36c34329a9e162a20a9ba1bfbab831c93362701da3e8fc966a8821f78655d1e352c0c6416f07a0d58f8e23a5954957088d3905063)
+set(_FILENAME "directstorage.${VERSION}.zip")
 gacl_get_nuget_package_url(
     _PACKAGE_URL
     "Microsoft.Direct3D.DirectStorage"
-    "${VERSION}${PREVIEW}"
+    "${VERSION}"
 )
 
 vcpkg_download_distfile(ARCHIVE

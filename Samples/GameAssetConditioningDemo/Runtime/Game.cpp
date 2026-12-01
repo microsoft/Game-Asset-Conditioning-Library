@@ -434,16 +434,23 @@ void Game::InitDirectStorage()
     ThrowIfFailed(m_dsFactory->SetStagingBufferSize(256 * 1024 * 1024));
 
     // Create a DirectStorage queue which will be used to load data into a buffer on the GPU
-    DSTORAGE_QUEUE_DESC dsQueueDesc{};
+    DSTORAGE_QUEUE_DESC1 dsQueueDesc{};
     dsQueueDesc.Capacity = DSTORAGE_MAX_QUEUE_CAPACITY;
     dsQueueDesc.Priority = DSTORAGE_PRIORITY_REALTIME;
     dsQueueDesc.SourceType = DSTORAGE_REQUEST_SOURCE_FILE;
     dsQueueDesc.Device = m_deviceResources->GetD3DDevice();
     dsQueueDesc.Name = "m_dsQueue";
-    ThrowIfFailed(m_dsFactory->CreateQueue(&dsQueueDesc, IID_PPV_ARGS(m_dsQueue.ReleaseAndGetAddressOf())));
+    dsQueueDesc.CompressionFormat = DSTORAGE_COMPRESSION_FORMAT_ZSTD;
+    dsQueueDesc.UsesGaclShuffleTransform = TRUE;
+    ThrowIfFailed(m_dsFactory->CreateQueue1(&dsQueueDesc, IID_PPV_ARGS(m_dsQueue.ReleaseAndGetAddressOf())));
+
+    DSTORAGE_QUEUE_INFO1 queueInfo{};
+    m_dsQueue->Query1(&queueInfo);
+    debugPrint(L"DirectStorage queue: CompressionFormat=%d, UsesGaclShuffleTransform=%d\n",
+        queueInfo.Desc.CompressionFormat, queueInfo.Desc.UsesGaclShuffleTransform);
 
     DSTORAGE_COMPRESSION_SUPPORT compressionSupport = m_dsQueue->GetCompressionSupport(DSTORAGE_COMPRESSION_FORMAT_ZSTD);
-    if (compressionSupport & DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED) debugPrint(L"GDSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED\n");
+    if (compressionSupport & DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED) debugPrint(L"DSTORAGE_COMPRESSION_SUPPORT_GPU_OPTIMIZED\n");
     if (compressionSupport & DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK) debugPrint(L"DSTORAGE_COMPRESSION_SUPPORT_GPU_FALLBACK\n");
 
     ThrowIfFailed(m_dsFactory->OpenFile(
@@ -628,10 +635,13 @@ void Game::ThreadFunc()
             const uint64_t chunkDataOffset = chunkDataBaseOffset + texInfo.chunkMetadatas[i].offset;
 
             // Enqueue the request to load the texture data
+            // Condition.exe stores a chunk uncompressed when Zstd doesn't reduce its size, so decide per chunk.
+            const bool bChunkCompressed = texInfo.chunkMetadatas[i].compressedSize != texInfo.chunkMetadatas[i].uncompressedSize;
+
             DSTORAGE_REQUEST request = {};
-            request.Options.CompressionFormat = (texInfo.metadata->uncompressedSize == texInfo.metadata->loadSize) ?
-                DSTORAGE_COMPRESSION_FORMAT_NONE : DSTORAGE_COMPRESSION_FORMAT_ZSTD;
-            request.Options.GaclTransformType = static_cast<DSTORAGE_GACL_SHUFFLE_TRANSFORM_TYPE>(texInfo.chunkMetadatas[i].transformId);
+            request.Options.CompressionFormat = bChunkCompressed ? DSTORAGE_COMPRESSION_FORMAT_ZSTD : DSTORAGE_COMPRESSION_FORMAT_NONE;
+            request.Options.GaclTransformType = bChunkCompressed ?
+                static_cast<DSTORAGE_GACL_SHUFFLE_TRANSFORM_TYPE>(texInfo.chunkMetadatas[i].transformId) : DSTORAGE_GACL_SHUFFLE_TRANSFORM_NONE;
             request.Options.SourceType = DSTORAGE_REQUEST_SOURCE_FILE;
             request.Source.File.Source = m_dsFile.Get();
             request.Source.File.Offset = chunkDataOffset;

@@ -97,6 +97,9 @@ $env:GACL_NUGET_SOURCE = "https://<approved-nuget-v3-service-index>"
 The configured feed must mirror the NuGet packages used by the solution and overlay ports. Leave
 `GACL_NUGET_SOURCE` unset to use the public NuGet service.
 
+Visual Studio/MSBuild reruns vcpkg install only when the root manifest or configuration changes.
+When updating an existing checkout after an overlay port changes, delete vcpkg_installed before rebuilding.
+
 Primary build solution can be found at:
 
 `<root>\gacl.sln`
