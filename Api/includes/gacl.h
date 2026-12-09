@@ -110,7 +110,7 @@
 
 #define GACL_VERSION_MAJOR 1
 #define GACL_VERSION_MINOR 2
-#define GACL_VERSION_PATCH 0
+#define GACL_VERSION_PATCH 1
 #define GACL_VERSION_BUILD   0        // numeric — used in FILEVERSION resource field
 // A pre-release also defines GACL_VERSION_LABEL (e.g. preview), which the version strings append as "-label"; the
 // version-semver of build/overlays/microsoft-gacl/vcpkg.json must match (CMakeLists.txt checks it).

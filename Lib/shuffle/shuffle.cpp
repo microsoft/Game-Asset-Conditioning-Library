@@ -267,6 +267,54 @@ namespace
 
         return status;
     }
+
+    const size_t c_zstdBlockHeaderBytes = 3;
+
+    size_t GACL_StreamLayoutBytes(const GACL_STREAM_LAYOUT& layout)
+    {
+        size_t bytes = 0;
+        for (size_t s = 0; s < layout.SectionCount; s++)
+        {
+            bytes += layout.Sections[s].Size;
+        }
+        return bytes;
+    }
+
+    /*  Boundary aware encoding: compresses a stream as one frame, with its content size, whose blocks end at each of blockEnds
+        (GACL_STREAM_LAYOUT::BlockEnds: increasing, inside (0, srcBytes)).  ZSTD_e_flush ends a block there, so no block's entropy
+        tables span two kinds of data, while matches can still reach back across it.  zstd still ends blocks of its own between
+        them: at most 128KB apart, and wherever ZSTD_c_targetCBlockSize splits one.  */
+
+    size_t GACL_CompressWithBlockEnds(ZSTD_CCtx* cctx, void* dest, size_t destCapacity, const void* src, size_t srcBytes,
+        const size_t* blockEnds, size_t blockEndCount)
+    {
+        // stable buffers, as ZSTD_compress2 uses: zstd compresses from src straight into dest, so each call consumes all its
+        // input and writes all its output, or fails
+        size_t status = ZSTD_CCtx_reset(cctx, ZSTD_reset_session_only);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableInBuffer, 1);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableOutBuffer, 1);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setPledgedSrcSize(cctx, srcBytes);
+
+        ZSTD_outBuffer out = { dest, destCapacity, 0 };
+        ZSTD_inBuffer in = { src, 0, 0 };
+        for (size_t k = 0; k <= blockEndCount && !ZSTD_isError(status); k++)
+        {
+            const bool last = k == blockEndCount;
+            in.size = last ? srcBytes : blockEnds[k];
+            status = ZSTD_compressStream2(cctx, &out, &in, last ? ZSTD_e_end : ZSTD_e_flush);
+            if (!ZSTD_isError(status) && (status != 0 || in.pos != in.size))
+            {
+                status = size_t(-ZSTD_error_GENERIC);
+            }
+        }
+        const size_t written = out.pos;
+
+        // back to the start of a frame, with the default buffer modes
+        ZSTD_CCtx_reset(cctx, ZSTD_reset_session_only);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableInBuffer, 0);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableOutBuffer, 0);
+        return ZSTD_isError(status) ? status : written;
+    }
 }
 
 
@@ -297,6 +345,13 @@ HRESULT GACL_Compression_DefaultInitRoutine(
     if (!ZSTD_isError(status))
     {
         status = ZSTD_compressBound(params->SizeInBytes);
+
+        // boundary aware encoding: each block end can add a block header
+        const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
+        if (!ZSTD_isError(status) && layout != nullptr)
+        {
+            status += c_zstdBlockHeaderBytes * layout->BlockEndCount;
+        }
     }
 
     if (ZSTD_isError(status))
@@ -328,7 +383,21 @@ HRESULT GACL_Compression_DefaultCompressRoutine(
 {
     ZSTD_CCtx* cctx = reinterpret_cast<ZSTD_CCtx*>(context);
 
-    size_t status = ZSTD_compress2(cctx, dest, *destBytes, src, srcBytes);
+    // boundary aware encoding: the blocks of a stream whose layout has block ends end there (srcBytes checks the layout is its)
+    size_t status = 0;
+    const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
+    const bool blockEnds = layout != nullptr && layout->BlockEndCount != 0 && GACL_StreamLayoutBytes(*layout) == srcBytes;
+    if (blockEnds)
+    {
+        status = GACL_CompressWithBlockEnds(cctx, dest, *destBytes, src, srcBytes, layout->BlockEnds, layout->BlockEndCount);
+    }
+
+    // a destination sized without the block ends' headers (a custom init routine's ZSTD_compressBound()) can be too small for
+    // them, but not for ZSTD_compress2
+    if (!blockEnds || ZSTD_getErrorCode(status) == ZSTD_error_dstSize_tooSmall)
+    {
+        status = ZSTD_compress2(cctx, dest, *destBytes, src, srcBytes);
+    }
 
     if (ZSTD_isError(status))
     {
@@ -737,8 +806,8 @@ HRESULT GACL_ShuffleCompress_BCn(
     // BC1 two-stage search.  With GACL's default zstd routines and a final level above 3 up to the size default, zstd level 3 first
     // compresses every candidate to rank them, and only the 4 smallest distinct ones are compressed again at the final level, plus the
     // smallest without coded blocks if all 4 have them (the coded-block gate below compares with it).  On BC1 VT tile groups and
-    // non-RDO textures that costs under 0.001% of their size, for about 0.85x their BC1 CPU.  Above the default level every
-    // candidate is compressed at the final level.
+    // non-RDO textures that costs under 0.005% of their size (under 0.001% without boundary aware encoding), for about 0.85x their
+    // BC1 CPU.  Above the default level every candidate is compressed at the final level.
     constexpr int rankZstdLevel = 3;
     constexpr size_t rankFinalists = 4;
     size_t includedCount = 0;

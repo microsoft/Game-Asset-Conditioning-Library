@@ -245,10 +245,15 @@ joins the section after it, and the blocks a shuffle pattern leaves over join th
 also split into ceil(size / 64KB) runs of whole elements, as equal as possible.  The rule was picked by zstd and zlib size sweeps of
 BC1/3/4/5/7 textures, as one rule for every format.
 
+GACL's default zstd routines end zstd blocks there.  Each stream is still one zstd frame with its content size, flushed (`ZSTD_e_flush`)
+at each block end, so the blocks after it fit their entropy tables to their own data while matches still reach back across it.  zstd
+ends other blocks between them as before.  A stream with no block ends is compressed as before, with `ZSTD_compress2`.
+
 gacl.exe's `-deflate` option ends DEFLATE blocks (and so Huffman tables) there.  It compresses with zlib for platforms whose decompression
 hardware only decodes DEFLATE, each output one standard zlib stream, see [Api/gaclexe/Deflate.cpp](Api/gaclexe/Deflate.cpp).
 
-Boundary aware encoding is on by default.  A GACL built with `GACL_BOUNDARY_AWARE_ENCODING` defined as 0 reports no block ends.
+Boundary aware encoding is on by default.  A GACL built with `GACL_BOUNDARY_AWARE_ENCODING` defined as 0 reports no block ends, so both
+compress as before.
 
 ## Space Curves and transforms
 

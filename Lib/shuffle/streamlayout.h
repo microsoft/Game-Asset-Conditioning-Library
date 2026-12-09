@@ -16,7 +16,7 @@
 
 // Boundary aware encoding, on by default: each stream's layout reports where its compressed blocks should end
 // (GACL_STREAM_LAYOUT::BlockEnds), so each block's entropy tables code one kind of data.  Define as 0 to report none, so
-// compressors end blocks only where they choose, as before (e.g. if a regression is found).
+// compressors (GACL's default zstd routines included) end blocks only where they choose, as before (e.g. if a regression is found).
 #ifndef GACL_BOUNDARY_AWARE_ENCODING
 #define GACL_BOUNDARY_AWARE_ENCODING    1
 #endif
