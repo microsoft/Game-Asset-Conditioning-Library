@@ -370,11 +370,65 @@ GACL_API const GACL_STREAM_LAYOUT* GACL_Compression_GetStreamLayout(void)
     return t_streamLayout;
 }
 
+#if GACL_BOUNDARY_AWARE_ENCODING
+/*  Boundary aware encoding: where a stream's compressed blocks should end (GACL_STREAM_LAYOUT::BlockEnds), so each block's
+    entropy tables code one kind of data.  Each section starts a block, but an EX header joins the section after it, and the
+    blocks a shuffle pattern leaves over join the section before them.  In curved streams (series of 16KB micro-tiles of
+    screen-adjacent blocks) each section is also split into ceil(size / 64KB) runs of whole elements, as equal as possible.
+    One rule for every format and compressor, picked by zstd and zlib size sweeps of BC1/3/4/5/7 textures (InsectsDemo's mip 0
+    textures and CitySample virtual texture tile groups, whole and cut into 64KB tiles).  */
+
+static std::vector<size_t> BoundaryAwareBlockEnds(const StreamLayout& layout)
+{
+    const size_t maxRunBytes = 64 * 1024;
+    std::vector<size_t> ends;
+    bool first = true;
+    GACL_STREAM_SECTION_KIND previous = GACL_STREAM_SECTION_KIND_HEADER;
+    for (const GACL_STREAM_SECTION& section : layout.Sections)
+    {
+        const bool leftover = section.Kind == GACL_STREAM_SECTION_KIND_BLOCKS &&
+            (previous == GACL_STREAM_SECTION_KIND_ENDPOINTS || previous == GACL_STREAM_SECTION_KIND_INDICES);
+        previous = section.Kind;
+        if (section.Kind == GACL_STREAM_SECTION_KIND_HEADER || leftover)
+        {
+            continue;
+        }
+
+        if (!first)
+        {
+            ends.push_back(section.Offset);
+        }
+        first = false;
+
+        if (layout.Curved)
+        {
+            const size_t runs = (section.Size + maxRunBytes - 1) / maxRunBytes;
+            const size_t elementSize = std::max<size_t>(section.ElementSize, 1);
+            const size_t elements = section.Size / elementSize;
+            for (size_t r = 1; r < runs && elements > 0; r++)
+            {
+                ends.push_back(section.Offset + elementSize * (elements * r / runs));
+            }
+        }
+    }
+
+    const size_t streamBytes = layout.Size();
+    std::sort(ends.begin(), ends.end());
+    ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
+    ends.erase(std::remove_if(ends.begin(), ends.end(), [streamBytes](size_t e) { return e == 0 || e >= streamBytes; }), ends.end());
+    return ends;
+}
+#endif
+
 StreamLayoutScope::StreamLayoutScope(const StreamLayout* layout) : m_view{}, m_previous(t_streamLayout)
 {
     if (layout != nullptr)
     {
-        m_view = { layout->Transform, layout->Curved, layout->Sections.size(), layout->Sections.data() };
+#if GACL_BOUNDARY_AWARE_ENCODING
+        m_blockEnds = BoundaryAwareBlockEnds(*layout);
+#endif
+        m_view = { layout->Transform, layout->Curved, layout->Sections.size(), layout->Sections.data(),
+            m_blockEnds.size(), m_blockEnds.empty() ? nullptr : m_blockEnds.data() };
     }
     t_streamLayout = layout != nullptr ? &m_view : nullptr;
 }

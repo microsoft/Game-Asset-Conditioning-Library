@@ -183,7 +183,7 @@ static void PrintHelp(void)
     printf("\n");
     printf("  -deflate, --deflate       Compress with zlib (DEFLATE, level 9) instead of zstd, for platforms whose decompression\n");
     printf("                            hardware only decodes DEFLATE.  Each output is one standard zlib stream.  Shuffled streams\n");
-    printf("                            end DEFLATE blocks (new Huffman tables) at their sections' boundaries, by a per-format rule.\n");
+    printf("                            end DEFLATE blocks (new Huffman tables) at section boundaries: boundary aware encoding.\n");
     printf("                            -z and -ztbs do not apply.  Exports are named <transform extension>.zlib (.zlib alone for\n");
     printf("                            unshuffled streams), and -cr output defaults to <input>.zlib.\n");
     printf("\n");

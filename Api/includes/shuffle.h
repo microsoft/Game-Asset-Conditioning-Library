@@ -179,7 +179,7 @@ GACL_API extern PGACL_COMPRESSION_CLEANUPROUTINE GACL_Compression_CleanupRoutine
 
 /// <summary>
 /// Layout of the stream the compression routines are handed, for custom routines that adapt to the stream's content, e.g. a
-/// DEFLATE encoder that starts a new block (with new Huffman tables) where the content changes.  See
+/// DEFLATE encoder that starts a new block (with new Huffman tables) at each of the layout's block ends.  See
 /// GACL_Compression_GetStreamLayout().
 /// </summary>
 
@@ -206,6 +206,8 @@ struct GACL_STREAM_LAYOUT
     bool Curved;                                // the stream's blocks are in space curve order (an EX or BC7 Split stream that records a space curve)
     size_t SectionCount;
     const GACL_STREAM_SECTION* Sections;        // in stream order, covering the stream exactly
+    size_t BlockEndCount;
+    const size_t* BlockEnds;                    // boundary aware encoding: where a compressor should end a block, increasing, inside (0, the stream's size)
 };
 
 /// <summary>
@@ -218,6 +220,13 @@ struct GACL_STREAM_LAYOUT
 /// one of n * 2 bytes (color_1), and an INDICES section of n * 4 bytes, followed by any BLOCKS the pattern leaves over.  A BC7
 /// Split stream reports each mode's color section as ENDPOINTS and its misc section as INDICES, or each of their unit planes
 /// when the stream's section layout transposes them.
+///
+/// Boundary aware encoding: the block ends are where the stream's compressed blocks should end, so each block's entropy tables
+/// (e.g. DEFLATE's Huffman tables) code one kind of data.  Each section starts a block, but an EX header joins the section after
+/// it, and the blocks a pattern leaves over join the section before them.  In curved streams each section is also split into
+/// ceil(Size / 64KB) runs of whole elements, as equal as possible.  So a linear stream's block ends are section offsets, and a
+/// stream of one section (GACL_Compression_CompressBuffer() data, or linear unshuffled blocks) has none.  gacl.exe -deflate ends
+/// DEFLATE blocks there.  A GACL built with GACL_BOUNDARY_AWARE_ENCODING defined as 0 reports no block ends.
 /// </summary>
 /// <returns>The layout, owned by GACL, or nullptr when no compression routine is running on the calling thread</returns>
 

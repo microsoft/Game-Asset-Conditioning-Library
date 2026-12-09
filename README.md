@@ -233,10 +233,22 @@ makes its level-dependent encoder choices as at the default level: the transform
 decode or encode speed for size, stay off.
 
 A replacement routine can also see what it is compressing.  From its init call to its cleanup's return, `GACL_Compression_GetStreamLayout()`
-returns the layout of the stream on the calling thread: its transform, whether its blocks are in space curve order, and its sections (header,
-unshuffled blocks, endpoints, indices or byte data) with their offsets, sizes and element sizes.  gacl.exe's `-deflate` option uses it to
-compress with zlib for platforms whose decompression hardware only decodes DEFLATE: each output is one standard zlib stream, with DEFLATE
-blocks (and so Huffman tables) ended at section boundaries by per-format rules, see [Api/gaclexe/Deflate.cpp](Api/gaclexe/Deflate.cpp).
+returns the layout of the stream on the calling thread: its transform, whether its blocks are in space curve order, its sections (header,
+unshuffled blocks, endpoints, indices or byte data) with their offsets, sizes and element sizes, and its block ends.
+
+### Boundary aware encoding
+
+A shuffled stream is a series of sections holding different kinds of data, e.g. a BC1 stream's endpoints, then its indices.  An entropy
+coder codes each kind best with tables fitted to it, so with boundary aware encoding a compressor ends its blocks (each with its own
+entropy tables) at the stream's section boundaries.  The layout's `BlockEnds` are where: each section starts a block, but an EX header
+joins the section after it, and the blocks a shuffle pattern leaves over join the section before them.  In curved streams, each section is
+also split into ceil(size / 64KB) runs of whole elements, as equal as possible.  The rule was picked by zstd and zlib size sweeps of
+BC1/3/4/5/7 textures, as one rule for every format.
+
+gacl.exe's `-deflate` option ends DEFLATE blocks (and so Huffman tables) there.  It compresses with zlib for platforms whose decompression
+hardware only decodes DEFLATE, each output one standard zlib stream, see [Api/gaclexe/Deflate.cpp](Api/gaclexe/Deflate.cpp).
+
+Boundary aware encoding is on by default.  A GACL built with `GACL_BOUNDARY_AWARE_ENCODING` defined as 0 reports no block ends.
 
 ## Space Curves and transforms
 

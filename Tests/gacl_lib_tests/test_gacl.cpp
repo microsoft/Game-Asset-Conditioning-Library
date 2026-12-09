@@ -1816,7 +1816,7 @@ TEST(ShuffleCompress, CustomRoutines_DefaultLevelChoices) {
 
 // GACL_Compression_GetStreamLayout(): the layout of the stream the compression routines are called for, on their thread from the
 // init routine's entry to the cleanup routine's return.  These routines wrap GACL's, recording the layout of every stream, which
-// must cover the stream exactly with sections of whole elements.
+// must cover the stream exactly with sections of whole elements, with boundary aware encoding's block ends (on by default).
 namespace LayoutRoutines
 {
     struct Record
@@ -1824,6 +1824,7 @@ namespace LayoutRoutines
         GACL_SHUFFLE_TRANSFORM Transform;
         bool Curved;
         vector<GACL_STREAM_SECTION> Sections;
+        vector<size_t> BlockEnds;
         uint8_t Head[2];        // the stream's first bytes
     };
 
@@ -1835,6 +1836,63 @@ namespace LayoutRoutines
     {
         lock_guard<mutex> lock(s_lock);
         s_errors.push_back(error);
+    }
+
+    // Boundary aware encoding's block ends are increasing, inside the stream: each section starts a block, except that a header
+    // joins the section after it and the blocks a shuffle pattern leaves over join the section before them, and in a curved
+    // stream each section is split in ceil(size / 64KB) runs of whole elements, as equal as possible.  Returns what is wrong with
+    // a record's block ends, if anything.
+    string BlockEndErrors(const Record& r, size_t streamBytes)
+    {
+        const string at = "transform " + to_string(unsigned(r.Transform)) + ": ";
+        for (size_t i = 0; i < r.BlockEnds.size(); i++)
+        {
+            if (r.BlockEnds[i] == 0 || r.BlockEnds[i] >= streamBytes || (i > 0 && r.BlockEnds[i] <= r.BlockEnds[i - 1]))
+            {
+                return at + "block end " + to_string(r.BlockEnds[i]) + " is out of order or outside the stream";
+            }
+        }
+
+        bool first = true;      // no section has started a block yet
+        for (size_t i = 0; i < r.Sections.size(); i++)
+        {
+            const GACL_STREAM_SECTION& s = r.Sections[i];
+            const bool joins = s.Kind == GACL_STREAM_SECTION_KIND_HEADER || (s.Kind == GACL_STREAM_SECTION_KIND_BLOCKS && i > 0 &&
+                (r.Sections[i - 1].Kind == GACL_STREAM_SECTION_KIND_ENDPOINTS || r.Sections[i - 1].Kind == GACL_STREAM_SECTION_KIND_INDICES));
+            const bool startsBlock = !joins && !first;
+            first = first && joins;
+            if (binary_search(r.BlockEnds.begin(), r.BlockEnds.end(), s.Offset) != startsBlock)
+            {
+                return at + "the section at " + to_string(s.Offset) + (startsBlock ? " starts no block" : " starts a block");
+            }
+
+            // the runs the block ends inside the section cut it into
+            vector<size_t> cuts = { s.Offset };
+            for (size_t e : r.BlockEnds)
+            {
+                if (e > s.Offset && e < s.Offset + s.Size)
+                {
+                    cuts.push_back(e);
+                }
+            }
+            cuts.push_back(s.Offset + s.Size);
+            const size_t elementSize = (std::max)(s.ElementSize, size_t(1));
+            size_t shortest = SIZE_MAX, longest = 0;
+            bool wholeElements = true;
+            for (size_t c = 1; c < cuts.size(); c++)
+            {
+                shortest = (std::min)(shortest, cuts[c] - cuts[c - 1]);
+                longest = (std::max)(longest, cuts[c] - cuts[c - 1]);
+                wholeElements = wholeElements && (cuts[c] - s.Offset) % elementSize == 0;
+            }
+            const size_t runs = r.Curved && !joins ? (s.Size + 0xffff) / 0x10000 : 1;
+            if (cuts.size() - 1 != runs || longest - shortest > elementSize || !wholeElements)
+            {
+                return at + "the section at " + to_string(s.Offset) + " is in " + to_string(cuts.size() - 1) + " runs of " +
+                    to_string(shortest) + " to " + to_string(longest) + " bytes";
+            }
+        }
+        return {};
     }
 
     HRESULT Init(void** cc, size_t* destBytesRequired, const SHUFFLE_COMPRESS_PARAMETERS* params)
@@ -1853,9 +1911,14 @@ namespace LayoutRoutines
         {
             Fail("no layout in the compress routine");
         }
+        else if (layout->BlockEndCount != 0 && layout->BlockEnds == nullptr)
+        {
+            Fail("transform " + to_string(unsigned(layout->Transform)) + ": no block ends array");
+        }
         else
         {
-            Record r = { layout->Transform, layout->Curved, vector<GACL_STREAM_SECTION>(layout->Sections, layout->Sections + layout->SectionCount), {} };
+            Record r = { layout->Transform, layout->Curved, vector<GACL_STREAM_SECTION>(layout->Sections, layout->Sections + layout->SectionCount),
+                vector<size_t>(layout->BlockEnds, layout->BlockEnds + layout->BlockEndCount), {} };
             memcpy(r.Head, src, (std::min)(srcBytes, sizeof(r.Head)));
             size_t offset = 0;
             for (const GACL_STREAM_SECTION& s : r.Sections)
@@ -1869,6 +1932,11 @@ namespace LayoutRoutines
             if (offset != srcBytes)
             {
                 Fail("transform " + to_string(unsigned(r.Transform)) + ": sections end at " + to_string(offset) + " of " + to_string(srcBytes));
+            }
+            const string blockEndErrors = BlockEndErrors(r, srcBytes);
+            if (!blockEndErrors.empty())
+            {
+                Fail(blockEndErrors);
             }
             lock_guard<mutex> lock(s_lock);
             s_records.push_back(r);
@@ -1925,7 +1993,8 @@ namespace LayoutRoutines
         return kinds;
     }
 
-    // "transform: kind offset+size/element size, ...", e.g. "1: E 0+16384/2, E 16384+16384/2, I 32768+32768/4"
+    // "transform: kind offset+size/element size, ...; ends block end, ...", e.g.
+    // "1: E 0+16384/2, E 16384+16384/2, I 32768+32768/4; ends 16384, 32768"
     string Describe(const Record& r)
     {
         const string kinds = Kinds(r);
@@ -1934,6 +2003,10 @@ namespace LayoutRoutines
         {
             const GACL_STREAM_SECTION& s = r.Sections[i];
             d += string(i ? ", " : " ") + kinds[i] + " " + to_string(s.Offset) + "+" + to_string(s.Size) + "/" + to_string(s.ElementSize);
+        }
+        for (size_t i = 0; i < r.BlockEnds.size(); i++)
+        {
+            d += string(i ? ", " : "; ends ") + to_string(r.BlockEnds[i]);
         }
         return d;
     }
@@ -1950,8 +2023,9 @@ namespace LayoutRoutines
     }
 }
 
+// GACL_Compression_CompressBuffer() data is one section, so it has no block ends, even past 64KB
 TEST(CompressionLayout, CompressBuffer) {
-    const vector<uint8_t> src = MakePatternedBuffer(64 * 1024);
+    const vector<uint8_t> src = MakePatternedBuffer(160 * 1024);
     vector<uint8_t> dest(src.size());
     size_t destBytesWritten = 0;
     EXPECT_EQ(GACL_Compression_GetStreamLayout(), nullptr);
@@ -1961,11 +2035,12 @@ TEST(CompressionLayout, CompressBuffer) {
     }
     EXPECT_EQ(GACL_Compression_GetStreamLayout(), nullptr);
     EXPECT_TRUE(LayoutRoutines::s_errors.empty()) << LayoutRoutines::Errors();
-    const vector<string> expected = { "0: O 0+65536/1" };
+    const vector<string> expected = { "0: O 0+163840/1" };
     EXPECT_EQ(LayoutRoutines::Described(), expected);
 }
 
-// 8193 BC1 blocks: the shuffle patterns' fields hold the first 8192, and the last is left unshuffled
+// 8193 BC1 blocks: the shuffle patterns' fields hold the first 8192, and the last is left unshuffled, joining the block of the
+// last section
 TEST(CompressionLayout, BC1Streams) {
     const vector<uint8_t> tex = MakePatternedBuffer(64 * 1024 + 8);
     struct LayoutCase
@@ -1975,10 +2050,10 @@ TEST(CompressionLayout, BC1Streams) {
     };
     const LayoutCase cases[] = {
         { GACL_SHUFFLE_TRANSFORM_GROUP_ANY_SUPPORTED, {
-            "1: E 0+16384/2, E 16384+16384/2, I 32768+32768/4, B 65536+8/8",       // BC1_224
-            "7: B 0+65544/8" } },                                                   // ZSTD_ONLY
+            "1: E 0+16384/2, E 16384+16384/2, I 32768+32768/4, B 65536+8/8; ends 16384, 32768",       // BC1_224
+            "7: B 0+65544/8" } },                                                                       // ZSTD_ONLY
         { GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_44, {
-            "8: E 0+32768/4, I 32768+32768/4, B 65536+8/8" } },
+            "8: E 0+32768/4, I 32768+32768/4, B 65536+8/8; ends 32768" } },
     };
     for (const LayoutCase& c : cases)
     {
@@ -2036,6 +2111,49 @@ TEST(CompressionLayout, BC1CurvedStreams) {
         curved += r.Curved ? 1 : 0;
     }
     EXPECT_GT(curved, 0u);
+}
+
+// 256KB of BC1 blocks, so curved streams' sections of more than 64KB are split in runs (each stream's block ends are checked as
+// it is recorded): the stream of blocks only in curve order, after its header, in 4 runs of about 64KB
+TEST(CompressionLayout, CurvedBlockEnds) {
+    const vector<uint8_t> tex = MakePatternedBuffer(256 * 1024);
+    SHUFFLE_COMPRESS_PARAMETERS params = {};
+    params.SizeInBytes = tex.size();
+    params.Format = DXGI_FORMAT_BC1_UNORM;
+    params.TextureData = tex.data();
+    params.CurvedTransforms.WidthInPixels = 1024;
+    params.CurvedTransforms.TextureData = tex.data();
+    GACL_SHUFFLE_TRANSFORM tid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_EXPERIMENTAL;
+    vector<uint8_t> sc(tex.size());
+    size_t scBytes = 0;
+    {
+        const LayoutRoutines::Installed installed;
+        ASSERT_EQ(GACL_ShuffleCompress_BCn(sc.data(), &tid, &scBytes, params), S_OK);
+    }
+    EXPECT_TRUE(LayoutRoutines::s_errors.empty()) << LayoutRoutines::Errors();
+
+    size_t curveOnly = 0, shuffledSplits = 0;
+    for (const LayoutRoutines::Record& r : LayoutRoutines::s_records)
+    {
+        if (!r.Curved)
+        {
+            continue;
+        }
+        if (LayoutRoutines::Kinds(r) == "HB")
+        {
+            curveOnly++;
+            EXPECT_EQ(LayoutRoutines::Describe(r), "11 curved: H 0+8/8, B 8+262136/8; ends 65536, 131072, 196608");
+        }
+        for (const GACL_STREAM_SECTION& s : r.Sections)
+        {
+            if (s.Kind == GACL_STREAM_SECTION_KIND_ENDPOINTS || s.Kind == GACL_STREAM_SECTION_KIND_INDICES)
+            {
+                shuffledSplits += size_t(count_if(r.BlockEnds.begin(), r.BlockEnds.end(), [&s](size_t e) { return e > s.Offset && e < s.Offset + s.Size; }));
+            }
+        }
+    }
+    EXPECT_GT(curveOnly, 0u);
+    EXPECT_GT(shuffledSplits, 0u);
 }
 
 // BC7 Split streams: the header (with any section layout block), mode stream and tables, each mode's color section (ENDPOINTS),

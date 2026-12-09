@@ -14,6 +14,13 @@
 
 #include <vector>
 
+// Boundary aware encoding, on by default: each stream's layout reports where its compressed blocks should end
+// (GACL_STREAM_LAYOUT::BlockEnds), so each block's entropy tables code one kind of data.  Define as 0 to report none, so
+// compressors end blocks only where they choose, as before (e.g. if a regression is found).
+#ifndef GACL_BOUNDARY_AWARE_ENCODING
+#define GACL_BOUNDARY_AWARE_ENCODING    1
+#endif
+
 // The layout of a candidate stream, which the compression routines read through GACL_Compression_GetStreamLayout()
 struct StreamLayout
 {
@@ -36,7 +43,8 @@ struct StreamLayout
     size_t Size() const { return Sections.empty() ? 0 : Sections.back().Offset + Sections.back().Size; }
 };
 
-// Publishes a layout to GACL_Compression_GetStreamLayout() on the calling thread for the scope's lifetime (none for nullptr)
+// Publishes a layout, with its boundary aware encoding block ends, to GACL_Compression_GetStreamLayout() on the calling thread
+// for the scope's lifetime (none for nullptr)
 class StreamLayoutScope
 {
 public:
@@ -48,6 +56,7 @@ public:
 private:
     GACL_STREAM_LAYOUT m_view;
     const GACL_STREAM_LAYOUT* m_previous;
+    std::vector<size_t> m_blockEnds;        // m_view's BlockEnds
 };
 
 // Appends the sections of payloadBytes bytes of blocks shuffled by a BCn pattern (one of the v1 or v2 GACL_SHUFFLE_TRANSFORM_ZSTD_BC1-5

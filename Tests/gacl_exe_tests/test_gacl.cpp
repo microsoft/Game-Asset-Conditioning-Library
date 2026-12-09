@@ -25,8 +25,8 @@ TEST(HelloWorld, BasicEquality) {
     EXPECT_EQ(42, 40 + 2);
 }
 
-// -deflate (Api\gaclexe\Deflate.cpp): each stream GACL compresses becomes one zlib stream, its DEFLATE blocks ended where the
-// format's rule splits the stream's layout.  These routines wrap -deflate's compress routine, inflating every stream it writes
+// -deflate (Api\gaclexe\Deflate.cpp): each stream GACL compresses becomes one zlib stream, its DEFLATE blocks ended at the stream
+// layout's boundary aware encoding block ends.  These routines wrap -deflate's compress routine, inflating every stream it writes
 // block by block to record where its blocks end.
 namespace DeflateRoutines
 {
@@ -37,6 +37,7 @@ namespace DeflateRoutines
         size_t HeaderBytes;                 // the layout's HEADER section
         size_t Bytes;
         std::vector<size_t> BlockEnds;      // where each DEFLATE block but the last ends, in the stream
+        std::vector<size_t> LayoutBlockEnds;
         bool Inflated;                      // the zlib stream inflates to the stream
     };
 
@@ -78,7 +79,7 @@ namespace DeflateRoutines
         if (hr == S_OK)
         {
             const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
-            Record r = { GACL_SHUFFLE_TRANSFORM_NONE, false, 0, srcBytes, {}, false };
+            Record r = { GACL_SHUFFLE_TRANSFORM_NONE, false, 0, srcBytes, {}, {}, false };
             if (layout != nullptr)
             {
                 r.Transform = layout->Transform;
@@ -86,6 +87,10 @@ namespace DeflateRoutines
                 for (size_t i = 0; i < layout->SectionCount; i++)
                 {
                     r.HeaderBytes += layout->Sections[i].Kind == GACL_STREAM_SECTION_KIND_HEADER ? layout->Sections[i].Size : 0;
+                }
+                if (layout->BlockEnds != nullptr)
+                {
+                    r.LayoutBlockEnds.assign(layout->BlockEnds, layout->BlockEnds + layout->BlockEndCount);
                 }
             }
             r.Inflated = InflateBlockEnds(static_cast<const uint8_t*>(dest), *destBytes, static_cast<const uint8_t*>(src), srcBytes, r.BlockEnds);
@@ -126,8 +131,8 @@ namespace DeflateRoutines
     }
 }
 
-// Linear streams: a shuffled stream's blocks end at each section but the blocks the pattern leaves over, and BC3 / BC5 endpoint
-// sections are split in 2 equal runs, BC4's in 4; an unshuffled one is one block
+// Linear streams: a shuffled stream's blocks end at each section but the blocks the pattern leaves over, which join the last
+// section's block, and no section is split; an unshuffled one is one block
 TEST(Deflate, LinearBlockEnds) {
     struct FormatCase
     {
@@ -139,12 +144,12 @@ TEST(Deflate, LinearBlockEnds) {
     const FormatCase cases[] = {
         // BC1_224: color_0 | color_1 | indices
         { DXGI_FORMAT_BC1_UNORM, 8, GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_224, { 16384, 32768 } },
-        // BC3_116224: alpha_0 2 | alpha_1 2 | alpha indices | color_0 2 | color_1 2 | color indices
-        { DXGI_FORMAT_BC3_UNORM, 16, GACL_SHUFFLE_TRANSFORM_ZSTD_BC3_116224, { 2048, 4096, 6144, 8192, 32768, 36864, 40960, 45056, 49152 } },
-        // BC4_116: red_0 4 | red_1 4 | indices
-        { DXGI_FORMAT_BC4_UNORM, 8, GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116, { 2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384 } },
-        // BC5_116116: red_0 2 | red_1 2 | red indices | green_0 2 | green_1 2 | green indices
-        { DXGI_FORMAT_BC5_UNORM, 16, GACL_SHUFFLE_TRANSFORM_ZSTD_BC5_116116, { 2048, 4096, 6144, 8192, 32768, 34816, 36864, 38912, 40960 } },
+        // BC3_116224: alpha_0 | alpha_1 | alpha indices | color_0 | color_1 | color indices
+        { DXGI_FORMAT_BC3_UNORM, 16, GACL_SHUFFLE_TRANSFORM_ZSTD_BC3_116224, { 4096, 8192, 32768, 40960, 49152 } },
+        // BC4_116: red_0 | red_1 | indices
+        { DXGI_FORMAT_BC4_UNORM, 8, GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116, { 8192, 16384 } },
+        // BC5_116116: red_0 | red_1 | red indices | green_0 | green_1 | green indices
+        { DXGI_FORMAT_BC5_UNORM, 16, GACL_SHUFFLE_TRANSFORM_ZSTD_BC5_116116, { 4096, 8192, 32768, 36864, 40960 } },
     };
     for (const FormatCase& c : cases)
     {
@@ -168,6 +173,7 @@ TEST(Deflate, LinearBlockEnds) {
             const unsigned transform = unsigned(r.Transform);
             EXPECT_TRUE(r.Inflated) << "format " << c.format << ", transform " << transform;
             EXPECT_FALSE(r.Curved) << "format " << c.format << ", transform " << transform;
+            EXPECT_EQ(r.BlockEnds, r.LayoutBlockEnds) << "format " << c.format << ", transform " << transform;
             if (r.Transform == c.tid)
             {
                 shuffled++;
@@ -185,9 +191,9 @@ TEST(Deflate, LinearBlockEnds) {
     }
 }
 
-// Curved streams (BC1 EX streams in space curve order): each section is split in runs of at most 32KB, so after the EX header
-// no block codes more than 32KB (with any blocks a pattern leaves over).  The texture is repetitive enough that zlib would
-// otherwise code each stream in one block.
+// Curved streams (BC1 EX streams in space curve order): each section is split in runs of at most 64KB (of whole elements, so a
+// few bytes more), so after the EX header no block codes more than that (with any blocks a pattern leaves over).  The texture is
+// repetitive enough that zlib would otherwise code each stream in one block.
 TEST(Deflate, CurvedBlockEnds) {
     // 512x512 BC1, 2 16KB micro-tiles wide: 8x8 block squares of 16 blocks
     const size_t widthInBlocks = 512 / 4;
@@ -217,6 +223,7 @@ TEST(Deflate, CurvedBlockEnds) {
     {
         const unsigned transform = unsigned(r.Transform);
         EXPECT_TRUE(r.Inflated) << "transform " << transform;
+        EXPECT_EQ(r.BlockEnds, r.LayoutBlockEnds) << "transform " << transform;
         if (!r.Curved)
         {
             continue;
@@ -227,14 +234,14 @@ TEST(Deflate, CurvedBlockEnds) {
         ends.push_back(r.Bytes);
         for (size_t i = 1; i < ends.size(); i++)
         {
-            EXPECT_LE(ends[i] - ends[i - 1], 32u * 1024 + 16) << "transform " << transform << ", block " << i - 1 << " of " << ends.size() - 1;
+            EXPECT_LE(ends[i] - ends[i - 1], 64u * 1024 + 16) << "transform " << transform << ", block " << i - 1 << " of " << ends.size() - 1;
         }
     }
     EXPECT_GT(curved, 0u);
 }
 
-// GACL_Compression_CompressBuffer() data has no format, so no rule: one block (zlib ends none itself in data this repetitive),
-// and the buffer is the zlib stream
+// GACL_Compression_CompressBuffer() data is one section, so it has no block ends: one block (zlib ends none itself in data this
+// repetitive), and the buffer is the zlib stream
 TEST(Deflate, CompressBuffer) {
     const std::vector<uint8_t> src = DeflateRoutines::Patterned(64 * 1024);
     std::vector<uint8_t> dest(src.size());
