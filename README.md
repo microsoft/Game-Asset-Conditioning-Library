@@ -71,6 +71,7 @@ integration into content pipelines which import textures, and a front end tool i
 ## Projects within this solution include:
 
 * zstd - Consumed via the standard vcpkg port, with GACL enforcing 256 KB-window-aligned compression defaults in-library.
+* zlib - Consumed via the standard vcpkg port, used only by gacl.exe's `-deflate` option.
 * gacl\_lib - Core library that contains APIs for RDO and Shuffle transforms, builds into static lib.
 * gacl\_exe - Builds the gacl.exe front end tool that loads textures and applies selected transforms.
 * Tests/... - gtest based projects used for validation.
@@ -233,6 +234,24 @@ extern PGACL_COMPRESSION_CLEANUPROUTINE GACL_Compression_CleanupRoutine;
 GACL only knows the zstd level (`CompressSettings.Default`) while all three default routines are installed.  With any of them replaced, it
 makes its level-dependent encoder choices as at the default level: the transforms and searches it only tries above that level, which trade
 decode or encode speed for size, stay off.
+
+A replacement routine can also see what it is compressing.  From its init call to its cleanup's return, `GACL_Compression_GetStreamLayout()`
+returns the layout of the stream on the calling thread: its transform, whether its blocks are in space curve order, its sections (header,
+unshuffled blocks, endpoints, indices or byte data) with their offsets, sizes and element sizes, and its block ends.
+
+### Boundary aware encoding
+
+A shuffled stream is a series of sections holding different kinds of data, e.g. a BC1 stream's endpoints, then its indices.  An entropy
+coder codes each kind best with tables fitted to it, so with boundary aware encoding a compressor ends its blocks (each with its own
+entropy tables) at the stream's section boundaries.  The layout's `BlockEnds` are where: each section starts a block, but an EX header
+joins the section after it, and the blocks a shuffle pattern leaves over join the section before them.  In curved streams, each section is
+also split into ceil(size / 64KB) runs of whole elements, as equal as possible.  The rule was picked by zstd and zlib size sweeps of
+BC1/3/4/5/7 textures, as one rule for every format.
+
+gacl.exe's `-deflate` option ends DEFLATE blocks (and so Huffman tables) there.  It compresses with zlib for platforms whose decompression
+hardware only decodes DEFLATE, each output one standard zlib stream, see [Api/gaclexe/Deflate.cpp](Api/gaclexe/Deflate.cpp).
+
+Boundary aware encoding is on by default.  A GACL built with `GACL_BOUNDARY_AWARE_ENCODING` defined as 0 reports no block ends.
 
 ## Space Curves and transforms
 
