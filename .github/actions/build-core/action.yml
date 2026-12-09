@@ -16,7 +16,7 @@ runs:
         vs-version: '[17.0,18.0)'
 
     - name: Cache vcpkg packages
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/AppData/Local/vcpkg/archives
         key: ${{ runner.os }}-v143-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'build/overlays/**', 'build/triplets/**') }}
@@ -29,7 +29,7 @@ runs:
         Tools\scripts\restorePackages.ps1
 
     - name: Setup uv
-      uses: astral-sh/setup-uv@v10.3.0
+      uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       with:
         version: '0.13.0'
 
