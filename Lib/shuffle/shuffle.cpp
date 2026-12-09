@@ -806,8 +806,8 @@ HRESULT GACL_ShuffleCompress_BCn(
     // BC1 two-stage search.  With GACL's default zstd routines and a final level above 3 up to the size default, zstd level 3 first
     // compresses every candidate to rank them, and only the 4 smallest distinct ones are compressed again at the final level, plus the
     // smallest without coded blocks if all 4 have them (the coded-block gate below compares with it).  On BC1 VT tile groups and
-    // non-RDO textures that costs under 0.001% of their size, for about 0.85x their BC1 CPU.  Above the default level every
-    // candidate is compressed at the final level.
+    // non-RDO textures that costs under 0.005% of their size (under 0.001% without boundary aware encoding), for about 0.85x their
+    // BC1 CPU.  Above the default level every candidate is compressed at the final level.
     constexpr int rankZstdLevel = 3;
     constexpr size_t rankFinalists = 4;
     size_t includedCount = 0;
