@@ -267,6 +267,54 @@ namespace
 
         return status;
     }
+
+    const size_t c_zstdBlockHeaderBytes = 3;
+
+    size_t GACL_StreamLayoutBytes(const GACL_STREAM_LAYOUT& layout)
+    {
+        size_t bytes = 0;
+        for (size_t s = 0; s < layout.SectionCount; s++)
+        {
+            bytes += layout.Sections[s].Size;
+        }
+        return bytes;
+    }
+
+    /*  Boundary aware encoding: compresses a stream as one frame, with its content size, whose blocks end at each of blockEnds
+        (GACL_STREAM_LAYOUT::BlockEnds: increasing, inside (0, srcBytes)).  ZSTD_e_flush ends a block there, so no block's entropy
+        tables span two kinds of data, while matches can still reach back across it.  zstd still ends blocks of its own between
+        them: at most 128KB apart, and wherever ZSTD_c_targetCBlockSize splits one.  */
+
+    size_t GACL_CompressWithBlockEnds(ZSTD_CCtx* cctx, void* dest, size_t destCapacity, const void* src, size_t srcBytes,
+        const size_t* blockEnds, size_t blockEndCount)
+    {
+        // stable buffers, as ZSTD_compress2 uses: zstd compresses from src straight into dest, so each call consumes all its
+        // input and writes all its output, or fails
+        size_t status = ZSTD_CCtx_reset(cctx, ZSTD_reset_session_only);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableInBuffer, 1);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableOutBuffer, 1);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setPledgedSrcSize(cctx, srcBytes);
+
+        ZSTD_outBuffer out = { dest, destCapacity, 0 };
+        ZSTD_inBuffer in = { src, 0, 0 };
+        for (size_t k = 0; k <= blockEndCount && !ZSTD_isError(status); k++)
+        {
+            const bool last = k == blockEndCount;
+            in.size = last ? srcBytes : blockEnds[k];
+            status = ZSTD_compressStream2(cctx, &out, &in, last ? ZSTD_e_end : ZSTD_e_flush);
+            if (!ZSTD_isError(status) && (status != 0 || in.pos != in.size))
+            {
+                status = size_t(-ZSTD_error_GENERIC);
+            }
+        }
+        const size_t written = out.pos;
+
+        // back to the start of a frame, with the default buffer modes
+        ZSTD_CCtx_reset(cctx, ZSTD_reset_session_only);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableInBuffer, 0);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_stableOutBuffer, 0);
+        return ZSTD_isError(status) ? status : written;
+    }
 }
 
 
@@ -297,6 +345,13 @@ HRESULT GACL_Compression_DefaultInitRoutine(
     if (!ZSTD_isError(status))
     {
         status = ZSTD_compressBound(params->SizeInBytes);
+
+        // boundary aware encoding: each block end can add a block header
+        const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
+        if (!ZSTD_isError(status) && layout != nullptr)
+        {
+            status += c_zstdBlockHeaderBytes * layout->BlockEndCount;
+        }
     }
 
     if (ZSTD_isError(status))
@@ -328,7 +383,17 @@ HRESULT GACL_Compression_DefaultCompressRoutine(
 {
     ZSTD_CCtx* cctx = reinterpret_cast<ZSTD_CCtx*>(context);
 
-    size_t status = ZSTD_compress2(cctx, dest, *destBytes, src, srcBytes);
+    // boundary aware encoding: the blocks of a stream whose layout has block ends end there (srcBytes checks the layout is its)
+    size_t status = 0;
+    const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
+    if (layout != nullptr && layout->BlockEndCount != 0 && GACL_StreamLayoutBytes(*layout) == srcBytes)
+    {
+        status = GACL_CompressWithBlockEnds(cctx, dest, *destBytes, src, srcBytes, layout->BlockEnds, layout->BlockEndCount);
+    }
+    else
+    {
+        status = ZSTD_compress2(cctx, dest, *destBytes, src, srcBytes);
+    }
 
     if (ZSTD_isError(status))
     {

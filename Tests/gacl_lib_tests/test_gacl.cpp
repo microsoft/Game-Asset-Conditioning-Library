@@ -23,6 +23,7 @@
 #include <DirectXTex.h>
 
 #include <gacl.h>
+#define ZSTD_STATIC_LINKING_ONLY        // ZSTD_decompressContinue(), to find where a frame's blocks end
 #include <zstd.h>
 
 using namespace DirectX;
@@ -317,7 +318,7 @@ TEST(ShuffleCompress, LargeBC1_ShuffleCompress1) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_224);
-    EXPECT_EQ(sc.size(), 627863);   // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 627891);   // known size for this asset shuffle compressed in this way
 }
 
 TEST(ShuffleCompress, LargeBC1_ShuffleCompress_curved) {
@@ -327,7 +328,7 @@ TEST(ShuffleCompress, LargeBC1_ShuffleCompress_curved) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_EX);
-    EXPECT_EQ(sc.size(), 613083);    // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 612422);    // known size for this asset shuffle compressed in this way
 }
 
 auto BlackboardEraser_albedo_1k_1k_BC1 = GetAssetsDirectory() / "BC1mip0/BlackboardEraser_albedo.DDS";
@@ -341,7 +342,7 @@ TEST(ShuffleCompress, LargeBC1_ShuffleCompress_curved_NoColourPrediction) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_EX);
-    EXPECT_EQ(sc.size(), 221134);    // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 220810);    // known size for this asset shuffle compressed in this way
 
     // header byte 0 has the presence bits of parameters 1 (curve width, 4 tiles) and 2 (mask 0, no prediction), whose
     // values follow in id order
@@ -397,7 +398,7 @@ TEST(ShuffleCompress, LargeBC3_ShuffleCompress1) {
 
     EXPECT_EQ(hr, S_OK);                         
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC3_116224);
-    EXPECT_EQ(sc.size(), 66317);
+    EXPECT_EQ(sc.size(), 65457);
 }
 
 
@@ -411,7 +412,7 @@ TEST(ShuffleCompress, LargeBC4_ShuffleCompress) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116);
-    EXPECT_EQ(sc.size(), 69768);    // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 69781);    // known size for this asset shuffle compressed in this way
 }
 
 // The BC1\3\4\5 shuffles are in every supported group, the DirectStorage 1.4 preview's included
@@ -422,7 +423,7 @@ TEST(ShuffleCompress, LargeBC4_ShuffleCompress_DS14Preview) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116);
-    EXPECT_EQ(sc.size(), 69768);    // as GROUP_ANY_SUPPORTED (LargeBC4_ShuffleCompress)
+    EXPECT_EQ(sc.size(), 69781);    // as GROUP_ANY_SUPPORTED (LargeBC4_ShuffleCompress)
 }
 
 // BC4_116 wins this asset under ANY_EXPERIMENTAL (always-on EX index prediction costs ~8% here), so cover the predicted,
@@ -434,7 +435,7 @@ TEST(ShuffleCompress, LargeBC4_ShuffleCompress_curved) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_EX);
-    EXPECT_EQ(sc.size(), 71643);    // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 71775);    // known size for this asset shuffle compressed in this way
 }
 
 // An EX id of another format names no candidate, like a headerless id of another format
@@ -468,7 +469,7 @@ TEST(ShuffleCompress, LargeBC5_ShuffleCompress_curved) {
 
     EXPECT_EQ(hr, S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC5_EX);
-    EXPECT_EQ(sc.size(), 3876142);    // known size for this asset shuffle compressed in this way
+    EXPECT_EQ(sc.size(), 3871255);    // known size for this asset shuffle compressed in this way
 }
 
 // EX index prediction masks (header parameter 2): every subset of a format's BCNEX_PREDICT_* choices round trips,
@@ -1006,7 +1007,7 @@ TEST(ShuffleCompress, LargeBC7_ShuffleCompress_Supported) {
     GACL_SHUFFLE_TRANSFORM tid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_SUPPORTED;
     EXPECT_EQ(ValidateRoundTripShuffleCompress(filepath, tid, true, sc), S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT);
-    EXPECT_EQ(sc.size(), 501855);    // as GROUP_ANY_EXPERIMENTAL
+    EXPECT_EQ(sc.size(), 498776);    // as GROUP_ANY_EXPERIMENTAL
 
     tid = GACL_SHUFFLE_TRANSFORM_GROUP_DS_1_4_PREVIEW;
     EXPECT_EQ(ValidateRoundTripShuffleCompress(filepath, tid, true, sc), S_OK);
@@ -1034,14 +1035,14 @@ INSTANTIATE_TEST_SUITE_P(
     SC,
     SC_BC7_Test,
     ::testing::Values(
-        SC_BC7TestParam{ L"Ladybug_Body_Spec_mask.DDS",  18764, 30511, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"Ladybug_Body_albedo.DDS",  3551109, 3782929, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"gerberaSingleLeaf_sss.DDS", 865691, 1016269, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"Ladybug_DetailSkin_normal.DDS", 433627, 442505, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"BlackboardEraser_albedo.DDS", 501855, 540978, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"GerberaLeafHigh_normal.DDS", 795504, 822761, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"LetterBlock_LetterA_albedo.DDS", 2159634, 2371701, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
-        SC_BC7TestParam{ L"Ladybug_Shell_Roughness_mask.DDS", 6829, 9413, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX }
+        SC_BC7TestParam{ L"Ladybug_Body_Spec_mask.DDS",  19022, 31298, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"Ladybug_Body_albedo.DDS",  3551731, 3781786, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"gerberaSingleLeaf_sss.DDS", 858791, 1016295, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"Ladybug_DetailSkin_normal.DDS", 426836, 442366, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"BlackboardEraser_albedo.DDS", 498776, 540803, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"GerberaLeafHigh_normal.DDS", 782837, 822624, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"LetterBlock_LetterA_albedo.DDS", 2156001, 2368791, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX },
+        SC_BC7TestParam{ L"Ladybug_Shell_Roughness_mask.DDS", 7362, 10781, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX }
     )
 );
 
@@ -1213,7 +1214,7 @@ TEST(ShuffleCompress, BCn_CompressionRoutineFailure) {
 // A BC7_EX request also tries the curve-only stream (the curved blocks unshuffled, parameter 2 BCNEX_UNSHUFFLED), which
 // beats Join on these two masks
 TEST(ShuffleCompress, LargeBC7_ShuffleCompress_CurveOnly) {
-    const pair<const wchar_t*, size_t> files[] = { { L"Ladybug_Body_Spec_mask.DDS", 29016 }, { L"Ladybug_Shell_Roughness_mask.DDS", 9004 } };
+    const pair<const wchar_t*, size_t> files[] = { { L"Ladybug_Body_Spec_mask.DDS", 30194 }, { L"Ladybug_Shell_Roughness_mask.DDS", 10449 } };
     for (const auto& [file, size] : files)
     {
         vector<uint8_t> sc;
@@ -1294,10 +1295,10 @@ TEST(ShuffleCompress, BC7_ContentGate) {
         size_t size;            // known size for this prefix shuffle compressed in this way
     };
     const GateCase cases[] = {
-        { L"BlackboardEraser_albedo.DDS", 256 * 1024, 0, true, true, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX, 35921 },
-        { L"Ladybug_DetailSkin_normal.DDS", 256 * 1024, 0, false, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX, 156587 },
-        { L"BlackboardEraser_albedo.DDS", 256 * 1024, 19, true, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_EX, 35583 },    // above the default level
-        { L"Ladybug_Body_Spec_mask.DDS", 1024 * 1024, 0, true, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT, 83 },     // above 512 KB
+        { L"BlackboardEraser_albedo.DDS", 256 * 1024, 0, true, true, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT, 35664 },
+        { L"Ladybug_DetailSkin_normal.DDS", 256 * 1024, 0, false, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT, 155418 },
+        { L"BlackboardEraser_albedo.DDS", 256 * 1024, 19, true, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT, 35252 },    // above the default level
+        { L"Ladybug_Body_Spec_mask.DDS", 1024 * 1024, 0, true, false, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT, 98 },     // above 512 KB
     };
 
     struct RestoreLogging
@@ -1355,14 +1356,14 @@ TEST(ShuffleCompress, BC7_ContentGate) {
 
 // BC7 Split section layout: a stream of at most 512 KB runs its section trials at level 6, below the final level, and grants a remap
 // only if it saves 0.5% of its section's trial size.  On this prefix the margin declines a small trial gain: the Split stream is
-// 5,334 bytes, against 5,385 with every saving granted.
+// 5,599 bytes, against 5,613 with every saving granted.
 TEST(ShuffleCompress, BC7_SectionRemapMargin) {
     const filesystem::path file = GetAssetsDirectory() / "BC7mip0" / L"LetterBlock_LetterA_albedo.DDS";
     vector<uint8_t> sc;
     GACL_SHUFFLE_TRANSFORM tid = GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT;
     EXPECT_EQ(ValidateRoundTripShuffleCompress(file, tid, true, sc, 19, 256 * 1024), S_OK);
     EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT);
-    EXPECT_EQ(sc.size(), 5334u);
+    EXPECT_EQ(sc.size(), 5599u);
 }
 
 // Curved-space input (CurvedTransforms.TextureData) may differ from TextureData, as RDO applied in curved space does, or be the
@@ -1816,7 +1817,8 @@ TEST(ShuffleCompress, CustomRoutines_DefaultLevelChoices) {
 
 // GACL_Compression_GetStreamLayout(): the layout of the stream the compression routines are called for, on their thread from the
 // init routine's entry to the cleanup routine's return.  These routines wrap GACL's, recording the layout of every stream, which
-// must cover the stream exactly with sections of whole elements, with boundary aware encoding's block ends (on by default).
+// must cover the stream exactly with sections of whole elements, with boundary aware encoding's block ends (on by default), and
+// checking GACL's compress routine makes the stream one zstd frame whose blocks end at each of them.
 namespace LayoutRoutines
 {
     struct Record
@@ -1895,6 +1897,72 @@ namespace LayoutRoutines
         return {};
     }
 
+    // Decodes a zstd frame a block at a time: its content, and the content offset each block ends at
+    bool DecodeBlocks(const void* frame, size_t frameBytes, vector<uint8_t>& content, vector<size_t>& blockEnds)
+    {
+        const unsigned long long contentBytes = ZSTD_getFrameContentSize(frame, frameBytes);
+        if (ZSTD_findFrameCompressedSize(frame, frameBytes) != frameBytes || contentBytes == ZSTD_CONTENTSIZE_UNKNOWN ||
+            contentBytes == ZSTD_CONTENTSIZE_ERROR)
+        {
+            return false;
+        }
+        content.assign(size_t(contentBytes), 0);
+        blockEnds.clear();
+        ZSTD_DCtx* dctx = ZSTD_createDCtx();
+        bool ok = dctx != nullptr && !ZSTD_isError(ZSTD_decompressBegin(dctx));
+        size_t in = 0, out = 0;
+        while (ok)
+        {
+            const size_t next = ZSTD_nextSrcSizeToDecompress(dctx);
+            if (next == 0)
+            {
+                break;
+            }
+            const ZSTD_nextInputType_e type = ZSTD_nextInputType(dctx);
+            const size_t produced = in + next > frameBytes ? size_t(-1) :
+                ZSTD_decompressContinue(dctx, content.data() + out, content.size() - out, static_cast<const uint8_t*>(frame) + in, next);
+            ok = !ZSTD_isError(produced);
+            if (ok)
+            {
+                in += next;
+                out += produced;
+                if (type == ZSTDnit_block || type == ZSTDnit_lastBlock)
+                {
+                    blockEnds.push_back(out);
+                }
+            }
+        }
+        ZSTD_freeDCtx(dctx);
+        return ok && in == frameBytes && out == content.size();
+    }
+
+    // GACL's default compress routine makes a stream one zstd frame, with its content size, whose blocks end at each of its block
+    // ends (zstd ends others between them), and a stream with none exactly as ZSTD_compress2 does.  Returns what is wrong, if anything.
+    string FrameErrors(ZSTD_CCtx* cctx, const GACL_STREAM_LAYOUT& layout, const void* frame, size_t frameBytes, const void* src, size_t srcBytes)
+    {
+        const string at = "transform " + to_string(unsigned(layout.Transform)) + ": ";
+        vector<uint8_t> content;
+        vector<size_t> blockEnds;
+        if (!DecodeBlocks(frame, frameBytes, content, blockEnds) || content.size() != srcBytes || memcmp(content.data(), src, srcBytes) != 0)
+        {
+            return at + "the frame does not decode to the stream";
+        }
+        if (!includes(blockEnds.begin(), blockEnds.end(), layout.BlockEnds, layout.BlockEnds + layout.BlockEndCount))
+        {
+            return at + "a block end does not end one of the frame's blocks";
+        }
+        if (layout.BlockEndCount == 0)
+        {
+            vector<uint8_t> plain(ZSTD_compressBound(srcBytes));
+            const size_t plainBytes = ZSTD_compress2(cctx, plain.data(), plain.size(), src, srcBytes);
+            if (plainBytes != frameBytes || memcmp(plain.data(), frame, frameBytes) != 0)
+            {
+                return at + "the stream has no block ends, but is not compressed as ZSTD_compress2 compresses it";
+            }
+        }
+        return {};
+    }
+
     HRESULT Init(void** cc, size_t* destBytesRequired, const SHUFFLE_COMPRESS_PARAMETERS* params)
     {
         if (GACL_Compression_GetStreamLayout() == nullptr)
@@ -1941,7 +2009,16 @@ namespace LayoutRoutines
             lock_guard<mutex> lock(s_lock);
             s_records.push_back(r);
         }
-        return GACL_Compression_DefaultCompressRoutine(cc, dest, destBytes, src, srcBytes);
+        const HRESULT hr = GACL_Compression_DefaultCompressRoutine(cc, dest, destBytes, src, srcBytes);
+        if (SUCCEEDED(hr) && layout != nullptr && (layout->BlockEndCount == 0 || layout->BlockEnds != nullptr))
+        {
+            const string frameErrors = FrameErrors(static_cast<ZSTD_CCtx*>(cc), *layout, dest, *destBytes, src, srcBytes);
+            if (!frameErrors.empty())
+            {
+                Fail(frameErrors);
+            }
+        }
+        return hr;
     }
 
     HRESULT Cleanup(void* cc)
@@ -2208,6 +2285,53 @@ TEST(CompressionLayout, BC7Split) {
         }
         EXPECT_GT(split, 0u) << "curve " << curve;
     }
+}
+
+// GACL's default zstd routines, for a stream of 256 sections of 16 random bytes: each of its 255 block ends ends a raw block, which
+// costs a 3 byte block header, so the frame outgrows ZSTD_compressBound(), and the init routine's bound must count them.  A stream
+// of another size than its layout's is compressed as ZSTD_compress2 compresses it.
+#include "../../Lib/shuffle/streamlayout.h"
+TEST(CompressionLayout, DefaultRoutinesBlockEnds) {
+    StreamLayout layout;
+    for (int s = 0; s < 256; s++)
+    {
+        layout.Add(16, 1, GACL_STREAM_SECTION_KIND_OTHER);
+    }
+    vector<uint8_t> src(layout.Size());
+    mt19937 rng(1);
+    for (uint8_t& b : src)
+    {
+        b = uint8_t(rng());
+    }
+
+    const StreamLayoutScope scope(&layout);
+    const GACL_STREAM_LAYOUT* view = GACL_Compression_GetStreamLayout();
+    ASSERT_NE(view, nullptr);
+    ASSERT_EQ(view->BlockEndCount, 255u);
+    SHUFFLE_COMPRESS_PARAMETERS params = {};
+    params.SizeInBytes = src.size();
+    void* cc = nullptr;
+    size_t bound = 0;
+    ASSERT_EQ(GACL_Compression_DefaultInitRoutine(&cc, &bound, &params), S_OK);
+
+    vector<uint8_t> dest(bound);
+    size_t destBytes = dest.size();
+    EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(cc, dest.data(), &destBytes, src.data(), src.size()), S_OK);
+    EXPECT_GT(destBytes, ZSTD_compressBound(src.size()));
+    vector<uint8_t> content;
+    vector<size_t> blockEnds;
+    EXPECT_TRUE(LayoutRoutines::DecodeBlocks(dest.data(), destBytes, content, blockEnds) && content == src);
+    vector<size_t> expected(view->BlockEnds, view->BlockEnds + view->BlockEndCount);
+    expected.push_back(src.size());
+    EXPECT_EQ(blockEnds, expected);
+
+    const size_t shortBytes = src.size() - 16;
+    destBytes = dest.size();
+    EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(cc, dest.data(), &destBytes, src.data(), shortBytes), S_OK);
+    vector<uint8_t> plain(ZSTD_compressBound(shortBytes));
+    const size_t plainBytes = ZSTD_compress2(static_cast<ZSTD_CCtx*>(cc), plain.data(), plain.size(), src.data(), shortBytes);
+    EXPECT_TRUE(destBytes == plainBytes && memcmp(dest.data(), plain.data(), plainBytes) == 0) << destBytes << " bytes, " << plainBytes << " by ZSTD_compress2";
+    EXPECT_EQ(GACL_Compression_DefaultCleanupRoutine(cc), S_OK);
 }
 
 // The BC7 Join GPU decoder (Shaders/Shuffle/BC7JoinDecode.hlsli) embeds tables derived from the library's Join transform as

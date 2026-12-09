@@ -58,7 +58,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Expected output:
 ```
-GACL version: 1.2.0 (1.2.0)
+GACL version: 1.2.1 (1.2.1)
 BC1 shuffle extension: gacl.bc11
 CLER test skipped (pass --test-cler to run).
 GACLVcpkgConsumer: all checks passed.

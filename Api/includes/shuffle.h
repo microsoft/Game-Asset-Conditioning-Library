@@ -178,9 +178,9 @@ GACL_API extern PGACL_COMPRESSION_CLEANUPROUTINE GACL_Compression_CleanupRoutine
 
 
 /// <summary>
-/// Layout of the stream the compression routines are handed, for custom routines that adapt to the stream's content, e.g. a
-/// DEFLATE encoder that starts a new block (with new Huffman tables) at each of the layout's block ends.  See
-/// GACL_Compression_GetStreamLayout().
+/// Layout of the stream the compression routines are handed, for routines that adapt to the stream's content: GACL's default zstd
+/// routines end a zstd block (with new entropy tables) at each of the layout's block ends, and a custom routine can do the same,
+/// e.g. a DEFLATE encoder that starts a new block (with new Huffman tables) there.  See GACL_Compression_GetStreamLayout().
 /// </summary>
 
 enum GACL_STREAM_SECTION_KIND
@@ -225,8 +225,9 @@ struct GACL_STREAM_LAYOUT
 /// (e.g. DEFLATE's Huffman tables) code one kind of data.  Each section starts a block, but an EX header joins the section after
 /// it, and the blocks a pattern leaves over join the section before them.  In curved streams each section is also split into
 /// ceil(Size / 64KB) runs of whole elements, as equal as possible.  So a linear stream's block ends are section offsets, and a
-/// stream of one section (GACL_Compression_CompressBuffer() data, or linear unshuffled blocks) has none.  gacl.exe -deflate ends
-/// DEFLATE blocks there.  A GACL built with GACL_BOUNDARY_AWARE_ENCODING defined as 0 reports no block ends.
+/// stream of one section (GACL_Compression_CompressBuffer() data, or linear unshuffled blocks) has none.  GACL's default zstd
+/// routines end zstd blocks there (see GACL_Compression_DefaultCompressRoutine()), and gacl.exe -deflate ends DEFLATE blocks
+/// there.  A GACL built with GACL_BOUNDARY_AWARE_ENCODING defined as 0 reports no block ends, so both compress as before.
 /// </summary>
 /// <returns>The layout, owned by GACL, or nullptr when no compression routine is running on the calling thread</returns>
 
@@ -245,7 +246,8 @@ GACL_API const GACL_STREAM_LAYOUT* GACL_Compression_GetStreamLayout(void);
 /// Target block size(smaller blocks allow for more parallelism)
 /// </summary>
 /// <param name="ccContext">Returns a zstd compression context to the GACL</param>
-/// <param name="destBytesRequired">Returns the required size for the compressed destination buffer for a given input size</param>
+/// <param name="destBytesRequired">Returns the required size for the compressed destination buffer for a given input size, which
+/// counts a 3 byte block header for each of the stream layout's block ends (GACL_Compression_GetStreamLayout())</param>
 /// <param name="params">Shuffle+Compress parameters, passed in when calling GACL_ShuffleCompress_BCn()</param>
 /// <returns>HRESULT indicating success or failure</returns>
 
@@ -259,7 +261,10 @@ GACL_API HRESULT GACL_Compression_DefaultInitRoutine(
 /// <summary>
 /// Default compress routine
 ///
-/// Performs zstd compression on the input stream with the context provided
+/// Performs zstd compression on the input stream with the context provided.  Boundary aware encoding: a stream with block ends
+/// (GACL_Compression_GetStreamLayout(), when srcBytes is the layout's size) is compressed as one frame, with its content size,
+/// flushed at each block end (ZSTD_compressStream2() with ZSTD_e_flush), so a zstd block ends at each.  Other streams are
+/// compressed with ZSTD_compress2().
 /// </summary>
 /// <param name="context">Compression context previously returned by the Init routine</param>
 /// <param name="dest">Destination buffer for compressed stream</param>
