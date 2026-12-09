@@ -263,8 +263,9 @@ GACL_API HRESULT GACL_Compression_DefaultInitRoutine(
 ///
 /// Performs zstd compression on the input stream with the context provided.  Boundary aware encoding: a stream with block ends
 /// (GACL_Compression_GetStreamLayout(), when srcBytes is the layout's size) is compressed as one frame, with its content size,
-/// flushed at each block end (ZSTD_compressStream2() with ZSTD_e_flush), so a zstd block ends at each.  Other streams are
-/// compressed with ZSTD_compress2().
+/// flushed at each block end (ZSTD_compressStream2() with ZSTD_e_flush), so a zstd block ends at each.  Other streams, and one whose
+/// destination is too small for its block ends' block headers (e.g. sized by ZSTD_compressBound()), are compressed with
+/// ZSTD_compress2().
 /// </summary>
 /// <param name="context">Compression context previously returned by the Init routine</param>
 /// <param name="dest">Destination buffer for compressed stream</param>

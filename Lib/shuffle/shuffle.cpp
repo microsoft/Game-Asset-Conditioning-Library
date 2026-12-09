@@ -386,11 +386,15 @@ HRESULT GACL_Compression_DefaultCompressRoutine(
     // boundary aware encoding: the blocks of a stream whose layout has block ends end there (srcBytes checks the layout is its)
     size_t status = 0;
     const GACL_STREAM_LAYOUT* layout = GACL_Compression_GetStreamLayout();
-    if (layout != nullptr && layout->BlockEndCount != 0 && GACL_StreamLayoutBytes(*layout) == srcBytes)
+    const bool blockEnds = layout != nullptr && layout->BlockEndCount != 0 && GACL_StreamLayoutBytes(*layout) == srcBytes;
+    if (blockEnds)
     {
         status = GACL_CompressWithBlockEnds(cctx, dest, *destBytes, src, srcBytes, layout->BlockEnds, layout->BlockEndCount);
     }
-    else
+
+    // a destination sized without the block ends' headers (a custom init routine's ZSTD_compressBound()) can be too small for
+    // them, but not for ZSTD_compress2
+    if (!blockEnds || ZSTD_getErrorCode(status) == ZSTD_error_dstSize_tooSmall)
     {
         status = ZSTD_compress2(cctx, dest, *destBytes, src, srcBytes);
     }

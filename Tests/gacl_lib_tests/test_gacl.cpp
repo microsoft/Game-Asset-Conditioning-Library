@@ -2288,8 +2288,9 @@ TEST(CompressionLayout, BC7Split) {
 }
 
 // GACL's default zstd routines, for a stream of 256 sections of 16 random bytes: each of its 255 block ends ends a raw block, which
-// costs a 3 byte block header, so the frame outgrows ZSTD_compressBound(), and the init routine's bound must count them.  A stream
-// of another size than its layout's is compressed as ZSTD_compress2 compresses it.
+// costs a 3 byte block header, so the frame outgrows ZSTD_compressBound(), and the init routine's bound must count them.  Given only
+// ZSTD_compressBound() (as a custom init routine might size it), or a stream of another size than its layout's, the compress routine
+// compresses the stream as ZSTD_compress2 compresses it.
 #include "../../Lib/shuffle/streamlayout.h"
 TEST(CompressionLayout, DefaultRoutinesBlockEnds) {
     StreamLayout layout;
@@ -2325,11 +2326,17 @@ TEST(CompressionLayout, DefaultRoutinesBlockEnds) {
     expected.push_back(src.size());
     EXPECT_EQ(blockEnds, expected);
 
+    vector<uint8_t> plain(ZSTD_compressBound(src.size()));
+    size_t plainBytes = ZSTD_compress2(static_cast<ZSTD_CCtx*>(cc), plain.data(), plain.size(), src.data(), src.size());
+    destBytes = ZSTD_compressBound(src.size());
+    EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(cc, dest.data(), &destBytes, src.data(), src.size()), S_OK);
+    EXPECT_TRUE(destBytes == plainBytes && memcmp(dest.data(), plain.data(), plainBytes) == 0) << destBytes << " bytes, " << plainBytes << " by ZSTD_compress2";
+
     const size_t shortBytes = src.size() - 16;
     destBytes = dest.size();
     EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(cc, dest.data(), &destBytes, src.data(), shortBytes), S_OK);
-    vector<uint8_t> plain(ZSTD_compressBound(shortBytes));
-    const size_t plainBytes = ZSTD_compress2(static_cast<ZSTD_CCtx*>(cc), plain.data(), plain.size(), src.data(), shortBytes);
+    plain.assign(ZSTD_compressBound(shortBytes), 0);
+    plainBytes = ZSTD_compress2(static_cast<ZSTD_CCtx*>(cc), plain.data(), plain.size(), src.data(), shortBytes);
     EXPECT_TRUE(destBytes == plainBytes && memcmp(dest.data(), plain.data(), plainBytes) == 0) << destBytes << " bytes, " << plainBytes << " by ZSTD_compress2";
     EXPECT_EQ(GACL_Compression_DefaultCleanupRoutine(cc), S_OK);
 }
