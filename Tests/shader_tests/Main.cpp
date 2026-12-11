@@ -617,11 +617,16 @@ int main(int argc, char* argv[])
             ::testing::GTEST_FLAG(filter) = "ContentInput.*";
         }
         ::testing::InitGoogleTest(&argc, argv);
-        g_game = std::make_unique<Game>();
-        g_game->Initialize(GetCommandLineW());
         #if RUN_TEST_FROM_TEXTURE_IN_DISK == 0
+        if (!::testing::GTEST_FLAG(list_tests))
+        {
+            g_game = std::make_unique<Game>();
+            g_game->Initialize(GetCommandLineW());
+        }
         return ContentInput::RunTests(!input.empty());
         #else
+        g_game = std::make_unique<Game>();
+        g_game->Initialize(GetCommandLineW());
         return g_game->RunAllPermutationsForLoadedTexture() ? 0 : 1;
         #endif
     }

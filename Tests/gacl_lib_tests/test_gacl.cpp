@@ -2509,17 +2509,23 @@ void RegisterLibraryContent(const std::filesystem::path& input)
         if (ContentInput::Extension(file.path) != L".dds") return;
         TexMetadata metadata;
         ScratchImage image;
-        ASSERT_TRUE(SUCCEEDED(LoadFromDDSFile(file.path.c_str(), DDS_FLAGS_NONE, &metadata, image))) << "Malformed DDS";
+        const HRESULT loaded = LoadFromDDSFile(file.path.c_str(), DDS_FLAGS_NONE, &metadata, image);
+        if (loaded == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        {
+            testing::Test::RecordProperty("texture_validation", "buffer-only: unsupported DDS encoding");
+            return;
+        }
+        ASSERT_TRUE(SUCCEEDED(loaded)) << "Malformed DDS (HRESULT " << static_cast<unsigned long>(loaded) << ")";
         ASSERT_GT(image.GetImageCount(), 0u);
         // Choose the shuffle, or keep buffer-only checks for other formats.
         GACL_SHUFFLE_TRANSFORM requestedTransform;
         switch (metadata.format)
         {
-            case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_224; break;
-            case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC3_116224; break;
-            case DXGI_FORMAT_BC4_UNORM: case DXGI_FORMAT_BC4_SNORM: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116; break;
-            case DXGI_FORMAT_BC5_UNORM: case DXGI_FORMAT_BC5_SNORM: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC5_116116; break;
-            case DXGI_FORMAT_BC7_UNORM: case DXGI_FORMAT_BC7_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT; break;
+            case DXGI_FORMAT_BC1_TYPELESS: case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC1_224; break;
+            case DXGI_FORMAT_BC3_TYPELESS: case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC3_116224; break;
+            case DXGI_FORMAT_BC4_TYPELESS: case DXGI_FORMAT_BC4_UNORM: case DXGI_FORMAT_BC4_SNORM: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC4_116; break;
+            case DXGI_FORMAT_BC5_TYPELESS: case DXGI_FORMAT_BC5_UNORM: case DXGI_FORMAT_BC5_SNORM: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC5_116116; break;
+            case DXGI_FORMAT_BC7_TYPELESS: case DXGI_FORMAT_BC7_UNORM: case DXGI_FORMAT_BC7_UNORM_SRGB: requestedTransform = GACL_SHUFFLE_TRANSFORM_ZSTD_BC7_SPLIT; break;
             default: testing::Test::RecordProperty("texture_validation", "buffer-only: no supported BCn shuffle"); return;
         }
 

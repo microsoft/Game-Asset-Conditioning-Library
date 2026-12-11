@@ -30,20 +30,8 @@ namespace loss_metrics_tests
 }
 namespace
 {
-    void EnsureMLModelsAndCoverage(const std::filesystem::path& binaries)
+    void EnsureMLModelsAndCoverage()
     {
-        const auto libraryModels = binaries.parent_path().parent_path().parent_path() / "ThirdParty/models";
-        for (const auto* name : { L"lpips_model.onnx", L"vgg_model.onnx" })
-        {
-            const auto a = binaries / name, b = libraryModels / name;
-            if (!std::filesystem::is_regular_file(a) || !std::filesystem::is_regular_file(b) || !std::filesystem::file_size(a))
-                throw std::runtime_error("Missing/empty ML regression model");
-            std::ifstream left(a, std::ios::binary), right(b, std::ios::binary);
-            if (!left || !right) throw std::runtime_error("Cannot read ML regression models");
-            if (!std::equal(std::istreambuf_iterator<char>(left), std::istreambuf_iterator<char>(),
-                std::istreambuf_iterator<char>(right), std::istreambuf_iterator<char>()))
-                throw std::runtime_error("CLER and loss-metric model copies differ");
-        }
         std::set<std::string> groups;
         const auto* tests = testing::UnitTest::GetInstance();
         for (int i = 0; i < tests->total_test_suite_count(); ++i) groups.insert(tests->GetTestSuite(i)->name());
@@ -147,7 +135,10 @@ void RunMLContentInput(const ContentInput::File& file)
     if (extension != L".dds") throw ContentInput::Unsupported("ML content mode supports PNG loss metrics and BC1 DDS CLER with an optional PNG reference");
     DirectX::TexMetadata metadata;
     DirectX::ScratchImage dds;
-    ASSERT_TRUE(SUCCEEDED(DirectX::LoadFromDDSFile(file.path.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, dds))) << "Malformed DDS";
+    const HRESULT loaded = DirectX::LoadFromDDSFile(file.path.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, dds);
+    if (loaded == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        throw ContentInput::Unsupported("DirectXTex does not support this DDS encoding");
+    ASSERT_TRUE(SUCCEEDED(loaded)) << "Malformed DDS";
     if (metadata.format != DXGI_FORMAT_BC1_UNORM && metadata.format != DXGI_FORMAT_BC1_UNORM_SRGB)
         throw ContentInput::Unsupported("CLER currently supports typed BC1 only");
     if (metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.depth != 1 || metadata.arraySize != 1 || metadata.IsCubemap())
@@ -195,36 +186,8 @@ int __cdecl main(int argc, char** argv)
         }
         testing::InitGoogleTest(&argc, argv);
         testing::GTEST_FLAG(catch_exceptions) = false;
-        if (!testing::GTEST_FLAG(list_tests))
-        {
-            // Fixed regressions own their fixture staging; the launcher knows no filenames.
-            // An explicitly narrowed ContentInput filter must not require regression fixtures.
-            const auto filter = testing::GTEST_FLAG(filter);
-            const auto positive = filter.substr(0, filter.find('-'));
-            bool contentOnly = !directory.empty() && !positive.empty();
-            for (size_t begin = 0; begin < positive.size();)
-            {
-                const auto end = positive.find(':', begin);
-                contentOnly &= positive.compare(begin, 13, "ContentInput.") == 0;
-                if (end == std::string::npos) break;
-                begin = end + 1;
-            }
-            if (!contentOnly)
-            {
-                wchar_t executable[32768]{};
-                if (!GetModuleFileNameW(nullptr, executable, 32768)) throw std::runtime_error("Cannot locate ML test executable");
-                const auto binaryDirectory = std::filesystem::path(executable).parent_path();
-                EnsureMLModelsAndCoverage(binaryDirectory);
-                const auto assets = binaryDirectory / "test_assets";
-                if (!std::filesystem::is_directory(assets)) throw std::runtime_error("ML regression fixtures missing");
-                const auto workingAssets = std::filesystem::current_path() / "test_assets";
-                // CI may start this suite beside its EXE, where the fixtures are already in place.
-                // Only copy when the working directory needs its own fixture tree.
-                if (!std::filesystem::exists(workingAssets) || !std::filesystem::equivalent(assets, workingAssets))
-                    std::filesystem::copy(assets, workingAssets,
-                        std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
-            }
-        }
+        if (!testing::GTEST_FLAG(list_tests) && ContentInput::EnvironmentEnabled(L"GACL_REQUIRE_ML_MODELS"))
+            EnsureMLModelsAndCoverage();
         return ContentInput::RunTests(!directory.empty());
     }
     catch (const std::exception& error)

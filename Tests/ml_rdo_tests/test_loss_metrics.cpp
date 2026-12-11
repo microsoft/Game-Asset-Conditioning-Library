@@ -28,11 +28,15 @@ namespace loss_metrics_tests {
 
     bool initializedORT = initORT();
 
-    // Helper to get executable directory
+    // Model directory matches the production library, independent of CWD
     std::filesystem::path GetExeDirectory()
     {
-        wchar_t exePathBuf[MAX_PATH];
-        GetModuleFileNameW(NULL, exePathBuf, MAX_PATH);
+        wchar_t modelsOverride[32768]{};
+        const DWORD length = GetEnvironmentVariableW(L"GACL_MODELS_DIR", modelsOverride, 32768);
+        if (length && length < 32768) return modelsOverride;
+        wchar_t exePathBuf[32768]{};
+        if (!GetModuleFileNameW(nullptr, exePathBuf, 32768))
+            throw std::runtime_error("Cannot locate ML test executable");
         return std::filesystem::path(exePathBuf).parent_path();
     }
 
@@ -485,8 +489,7 @@ namespace loss_metrics_tests {
 
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -506,8 +509,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -528,8 +530,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -552,8 +553,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Use 512x512 for a larger test image
@@ -575,8 +575,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -596,8 +595,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -618,8 +616,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -642,8 +639,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Use 512x512 for a larger test image
@@ -665,8 +661,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -693,8 +688,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Use 256x256 images to ensure big enough for model requirements
@@ -721,8 +715,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadVGGModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "VGG model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "VGG model not available";
         }
 
         // Test with known input values and verify against expected output
@@ -746,8 +739,7 @@ namespace loss_metrics_tests {
     {
         Ort::Session* model = LoadLPIPSModel();
         if (!model) {
-            GTEST_LOG_(INFO) << "LPIPS model not available (test skipped)";
-            return;
+            GTEST_SKIP() << "LPIPS model not available";
         }
 
         // Test with known input values and verify against expected output

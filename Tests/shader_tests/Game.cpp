@@ -166,6 +166,7 @@ Game::Game() noexcept(false) :
     m_maxHWSupportedWaveSize(0),
     m_forceWarp(false),
     m_useUnifiedShader(false),
+    m_bc7UnshufflePipelinesReady(false),
     m_DHIncrementSize(0),
     m_UAVOutputBufferGpuHandle{},
     m_offsetIntoHistogram(0u),
@@ -2378,6 +2379,7 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
     auto device = m_deviceResources->GetD3DDevice();
 
     // Create RootSignature and PSO
+    if (!m_bc7UnshufflePipelinesReady)
     {
         // PREPASS
         auto csBlobPrepass = DX::ReadData(L"PrepassB.cso");
@@ -2487,6 +2489,7 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
             computePSODesc.CS = { csBlob.data(), csBlob.size() };
             DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_unshuffleBinnedCSPSO[i].ReleaseAndGetAddressOf())));
         }
+        m_bc7UnshufflePipelinesReady = true;
     }
 
     // Shuffled buffer data. Since this is going to be accessed as a raw buffer which needs to be 
@@ -2635,7 +2638,8 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
             IID_PPV_ARGS(m_unshufflePassIndirectBuffer.ReleaseAndGetAddressOf())));
     }
 
-    // Execute Indirect command signature
+    // The dispatch signature is device-invariant, like the BC7 pipelines.
+    if (!m_unshufflePassCmdSignature)
     {
         D3D12_INDIRECT_ARGUMENT_DESC arguments[1] = {};
         arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
@@ -2774,25 +2778,7 @@ void Game::CompareAgainstOriginalBC7Data(std::vector<uint8_t> const& BC7Original
 
 void Game::ResetD3D12Resources() 
 {
-    // Prepass
-    m_prepassCSRootSignature.Reset();
-    m_prepassCSPipelineState.Reset();
-
-    // PrefixSum
-    m_prefixSumCSRootSignature.Reset();
-    m_prefixSumCSPipelineState.Reset();
-
-    // Mode Binning
-    m_modeBinningCSRootSignature.Reset();
-    m_modeBinningCSPipelineState.Reset();
-
-    // Unshuffle
-    m_unshuffleCSRootSignature.Reset();
-    for (uint32_t i = 0; i < BC7_MODES_COUNT; ++i) 
-    {
-        m_unshuffleBinnedCSPSO[i].Reset();
-    }
-    m_unshufflePassCmdSignature.Reset();
+    // Retain device-invariant root signatures, PSOs, and command signature between test cases.
 
     // Resources that need allocation
     m_outBCnBuffer.Reset();

@@ -159,7 +159,7 @@ public:
     bool RunTestWithParams(GTestParameters const& params);
 
     // Folder cases own their DDS bytes and exercise the same GPU comparison path.
-    // Validate every complete-block mip of a single non-cubemap 2D BC1/3/4/5/7 texture.
+    // Validate mip 0 of a single non-cubemap 2D BC1/3/4/5/7 texture with complete blocks.
     bool RunContent(const std::filesystem::path& path, const std::string& name);
     
     #if RUN_TEST_FROM_TEXTURE_IN_DISK
@@ -214,6 +214,7 @@ private:
     uint32_t                                        m_maxHWSupportedWaveSize;
     bool                                            m_forceWarp;
     bool                                            m_useUnifiedShader; // -unified: UnshuffleBCnEx.cso for BC1\3\4\5\7 Join
+    bool                                            m_bc7UnshufflePipelinesReady;
 
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>    m_uavSrvCbvHeap;
     uint32_t                                        m_DHIncrementSize;

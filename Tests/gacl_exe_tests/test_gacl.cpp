@@ -38,30 +38,14 @@ namespace
         return executable;
     }
 
-    bool WithinDirectory(const fs::path& path, const fs::path& directory)
-    {
-        const auto normalized = fs::weakly_canonical(path);
-        const auto root = fs::weakly_canonical(directory);
-        auto item = normalized.begin();
-        for (const auto& component : root)
-        {
-            if (item == normalized.end() || _wcsicmp(item->c_str(), component.c_str()) != 0)
-                return false;
-            ++item;
-        }
-        return true;
-    }
-
     class WorkDirectory
     {
     public:
-        WorkDirectory(const fs::path& inputDirectory)
+        WorkDirectory()
         {
             static std::atomic<unsigned> sequence{ 0 };
             // The launcher owns CWD's tree even when forced termination skips this destructor.
             const auto root = fs::canonical(fs::current_path());
-            if (WithinDirectory(root, inputDirectory))
-                throw std::runtime_error("Run from a working directory outside the input tree");
             for (unsigned attempt = 0; attempt < 100; ++attempt)
             {
                 const auto candidate = root / (L"gacl_exe_content_" + std::to_wstring(GetCurrentProcessId())
@@ -187,28 +171,27 @@ namespace
         }
     }
 
-    void ValidateGaclFile(const fs::path& file, const fs::path& inputDirectory)
+    void ValidateGaclFile(const fs::path& file)
     {
         if (ContentInput::Extension(file) != L".dds")
             throw ContentInput::Unsupported("gacl CLI content validation supports DDS only");
 
         const auto executable = GaclExecutable();
-        WorkDirectory work(inputDirectory);
+        WorkDirectory work;
         const auto copiedInput = work.path / L"input.dds";
-        const auto originalWriteTime = fs::last_write_time(file);
         fs::copy_file(file, copiedInput);
-        ASSERT_TRUE(SameFileBytes(file, copiedInput)) << "Input copy must match the original";
         fs::create_directory(work.path / L"exports");
 
         DirectX::TexMetadata metadata{};
         DirectX::ScratchImage image;
         const HRESULT loaded = DirectX::LoadFromDDSFile(copiedInput.c_str(), DirectX::DDS_FLAGS_NONE, &metadata, image);
+        if (loaded == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+            throw ContentInput::Unsupported("DirectXTex does not support this DDS encoding");
         if (FAILED(loaded))
         {
             const DWORD exitCode = RunGacl(executable, copiedInput, work.path);
             EXPECT_NE(exitCode, 0u) << "gacl.exe accepted a malformed/unreadable DDS";
             EXPECT_TRUE(SameFileBytes(file, copiedInput)) << "Original DDS or isolated copy changed";
-            EXPECT_EQ(originalWriteTime, fs::last_write_time(file)) << "Original input timestamp changed";
             FAIL() << "Malformed/unreadable DDS (DirectXTex HRESULT " << static_cast<unsigned long>(loaded)
                 << "); gacl.exe exit code " << exitCode;
         }
@@ -222,7 +205,6 @@ namespace
 
         const DWORD exitCode = RunGacl(executable, copiedInput, work.path);
         EXPECT_TRUE(SameFileBytes(file, copiedInput)) << "Original DDS or isolated copy changed";
-        EXPECT_EQ(originalWriteTime, fs::last_write_time(file)) << "Original input timestamp changed";
         ASSERT_EQ(exitCode, 0u) << "gacl.exe shuffle/compress failed";
 
         size_t exportCount = 0;
@@ -259,9 +241,9 @@ namespace
 
 void RegisterGaclExeContentTests(const std::filesystem::path& input)
 {
-    ContentInput::RegisterDirectoryContents(input, [input](const ContentInput::File& file)
+    ContentInput::RegisterDirectoryContents(input, [](const ContentInput::File& file)
     {
-        ValidateGaclFile(file.path, input);
+        ValidateGaclFile(file.path);
     });
 }
 

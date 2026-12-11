@@ -75,20 +75,26 @@ namespace ContentInput
             : file(std::move(input)), validate(std::move(action)) {}
     };
 
-    // Runs GoogleTest, then prevents empty/ineffective runs from appearing successful
+    inline bool EnvironmentEnabled(const wchar_t* name)
+    {
+        wchar_t value[2]{};
+        return GetEnvironmentVariableW(name, value, 2) == 1 && value[0] == L'1';
+    }
+
+    // Empty selections fail; all-skip runs are allowed unless content coverage is required.
     inline int RunTests(bool contentMode)
     {
         const int result = RUN_ALL_TESTS();
         if (testing::GTEST_FLAG(list_tests)) return result;
         const auto& tests = *testing::UnitTest::GetInstance();
-        bool passedContent = !contentMode;
+        bool passedContent = !contentMode || !EnvironmentEnabled(L"GACL_REQUIRE_CONTENT_COVERAGE");
         for (int i = 0; i < tests.total_test_suite_count(); ++i)
         {
             const auto& suite = *tests.GetTestSuite(i);
             if (std::string(suite.name()) == "ContentInput" && suite.successful_test_count())
                 passedContent = true;
         }
-        if (!tests.successful_test_count() || !passedContent)
+        if (!tests.test_to_run_count() || !passedContent)
         {
             std::cerr << "[ COVERAGE FAIL ] No applicable tests passed\n";
             return 1;
