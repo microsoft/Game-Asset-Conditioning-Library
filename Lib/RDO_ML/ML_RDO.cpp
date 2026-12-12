@@ -73,13 +73,20 @@ static void LoadPerceptualModel(RDOOptions& rdoOptions, LossMetrics::Metric metr
 {
     rdoOptions.onnxModelPtr = nullptr;
 
-    wchar_t exePathBuf[MAX_PATH];
-    GetModuleFileNameW(NULL, exePathBuf, MAX_PATH);
-    path exeDir = path(exePathBuf).parent_path();
-    path repoDir = exeDir.parent_path().parent_path().parent_path();
+    wchar_t exePathBuf[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, exePathBuf, 32768);
+    if (!length || length >= 32768)
+    {
+        Utility::Printf(GACL_Logging_Priority_Medium, L"Warning: Cannot locate executable for perceptual models.\n");
+        return;
+    }
+    path modelDir = path(exePathBuf).parent_path();
+    wchar_t modelsOverride[32768]{};
+    const DWORD overrideLength = GetEnvironmentVariableW(L"GACL_MODELS_DIR", modelsOverride, 32768);
+    if (overrideLength && overrideLength < 32768) modelDir = modelsOverride;
 
-    std::filesystem::path lpipsPath = repoDir / L"ThirdParty" / L"models" / L"lpips_model.onnx";
-    std::filesystem::path vggPath = repoDir / L"ThirdParty" / L"models" / L"vgg_model.onnx";
+    std::filesystem::path lpipsPath = modelDir / L"lpips_model.onnx";
+    std::filesystem::path vggPath = modelDir / L"vgg_model.onnx";
     
     try
     {

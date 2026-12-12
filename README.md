@@ -106,6 +106,22 @@ Primary build solution can be found at:
 
 Gtest-based validation projects can be found in the "tests" folder or solution area, and can be directly launched with F5 within Visual Studio.
 
+## Running native tests
+
+Run `gacl_lib_tests.exe`, `gacl_exe_tests.exe`, `ml_rdo_tests.exe`, and `shader_tests.exe`
+directly with GoogleTest options. `shader_tests.exe -warp` uses the software adapter;
+`--gtest_list_tests` does not initialize D3D12. `--input-directory <directory>` selects
+recursive content tests; use a working directory outside the input tree.
+Unsupported inputs skip, malformed supported inputs fail, and an empty filter fails.
+Legitimate all-skip runs succeed locally; `GACL_REQUIRE_CONTENT_COVERAGE=1` requires
+passing content coverage. The library still validates generic compression for unsupported DDS.
+
+ML fixtures resolve from executable-relative `test_assets`. MSBuild copies models from
+`ThirdParty/models` beside the executables; `GACL_MODELS_DIR` overrides runtime lookup.
+Missing/empty models warn locally and perceptual tests skip; non-perceptual tests still run.
+`/p:GaclRequireMLModels=true` requires models at build time (default in GitHub Actions).
+CI also sets `GACL_REQUIRE_ML_MODELS=1` for model-loading and ML-registration checks.
+
 ## Toolset selection
 
 `gacl.sln` builds with either Visual Studio 2022 (`v143`) or Visual Studio 2026 (`v145`).

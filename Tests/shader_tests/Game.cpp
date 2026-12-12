@@ -13,7 +13,13 @@
 #include "bcnex.h"
 #include "bcnexblockcode.h"
 #include "streamheader.h"
+#include "../ContentInput.h"
 #include <filesystem>
+#include <limits>
+#include <sstream>
+#if defined(_M_IX86) || defined(_M_X64)
+#include <intrin.h>
+#endif
 
 extern void ExitGame() noexcept;
 
@@ -131,6 +137,30 @@ static const ShuffleShaderInfo gShaderInfo[] = {
     {L"UnshuffleBC5.cso", L"BC5CSRootSignature", L"BC5 Unshuffle", 16, 4},
 #endif
 
+static void ValidateContentDispatch(GBaseFormat format, size_t numBlocks, bool useUnifiedShader)
+{
+    size_t groups;
+    if (format == GBaseFormat::BC7)
+    {
+        groups = (numBlocks + TG_THREAD_COUNT - 1) / TG_THREAD_COUNT;
+    }
+    else
+    {
+#ifdef NEWBC1345
+        const ShuffleShaderInfo& geometry = (useUnifiedShader ? gUnifiedShaderInfo : gShaderInfo)[gHeaderlessShaders + format];
+        const uint32_t threadGroupSize = geometry.threadGroupSize;
+#else
+        UNREFERENCED_PARAMETER(useUnifiedShader);
+        const ShuffleShaderInfo& geometry = gShaderInfo[format];
+        const uint32_t threadGroupSize = TG_THREAD_COUNT;
+#endif
+        const size_t threads = numBlocks / geometry.blocksPerThread + numBlocks % geometry.blocksPerThread;
+        groups = (threads + threadGroupSize - 1) / threadGroupSize;
+    }
+    if (groups > D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
+        throw ContentInput::Unsupported("DDS mip 0 exceeds the GPU unshuffle dispatch group limit for this format");
+}
+
 
 Game::Game() noexcept(false) : 
     m_uavHeapOffsetInBytes(0),
@@ -139,6 +169,7 @@ Game::Game() noexcept(false) :
     m_maxHWSupportedWaveSize(0),
     m_forceWarp(false),
     m_useUnifiedShader(false),
+    m_bc7UnshufflePipelinesReady(false),
     m_DHIncrementSize(0),
     m_UAVOutputBufferGpuHandle{},
     m_offsetIntoHistogram(0u),
@@ -154,6 +185,26 @@ Game::Game() noexcept(false) :
 // Initialize the Direct3D resources required to run.
 void Game::Initialize(LPWSTR lpCmdLine)
 {
+#if defined(_M_IX86) || defined(_M_X64)
+    int cpuInfo[4] = {};
+    __cpuid(cpuInfo, 0);
+    const unsigned int maxBasicLeaf = static_cast<unsigned int>(cpuInfo[0]);
+    if (maxBasicLeaf >= 7)
+    {
+        __cpuidex(cpuInfo, 7, 0);
+        const unsigned int leaf7Ebx = static_cast<unsigned int>(cpuInfo[1]);
+        printf("CPU CPUID: maxBasicLeaf=%u; leaf7.subleaf0.EBX=%08X; BMI2=%u\n",
+            maxBasicLeaf, leaf7Ebx, (leaf7Ebx >> 8) & 1u);
+    }
+    else
+    {
+        printf("CPU CPUID: maxBasicLeaf=%u; leaf7 unavailable; BMI2=0\n", maxBasicLeaf);
+    }
+#else
+    printf("CPU CPUID: unavailable on this architecture\n");
+#endif
+    fflush(stdout);
+
     int numArgs = 0;
     LPWSTR* argList = CommandLineToArgvW(lpCmdLine, &numArgs);
 
@@ -201,7 +252,12 @@ void Game::Initialize(LPWSTR lpCmdLine)
 
     auto device = m_deviceResources->GetD3DDevice();
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
-    DX::ThrowIfFailed(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)));
+    DX::ThrowIfFailed(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)),
+        "CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1)");
+    printf("D3D12 OPTIONS1: WaveOps=%u; WaveLaneCountMin=%u; WaveLaneCountMax=%u; TotalLaneCount=%u\n",
+        static_cast<unsigned int>(options1.WaveOps), options1.WaveLaneCountMin,
+        options1.WaveLaneCountMax, options1.TotalLaneCount);
+    fflush(stdout);
     m_minHWSupportedWaveSize = options1.WaveLaneCountMin;
     m_maxHWSupportedWaveSize = options1.WaveLaneCountMax;
 }
@@ -1531,6 +1587,117 @@ static bool InflateSplitRemapLengths(std::vector<uint8_t>& s, size_t blockCount)
     return true;
 }
 
+GTestParameters Game::LoadContent(const std::filesystem::path& path, const std::string& name)
+{
+    if (_wcsicmp(path.extension().c_str(), L".dds") != 0)
+        throw ContentInput::Unsupported("GPU unshuffle accepts DDS files only");
+
+    TexMetadata metadata = {};
+    ScratchImage image;
+    const HRESULT hr = LoadFromDDSFile(path.c_str(), DDS_FLAGS_NONE, &metadata, image);
+    if (FAILED(hr))
+    {
+        if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+            throw ContentInput::Unsupported("DDS encoding or pixel format is not supported by DirectXTex");
+        std::ostringstream message;
+        message << "Cannot load DDS (malformed, truncated, or unreadable), HRESULT=0x"
+            << std::hex << static_cast<unsigned long>(hr);
+        throw std::runtime_error(message.str());
+    }
+
+    if (metadata.dimension != TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || metadata.IsCubemap())
+        throw ContentInput::Unsupported("GPU unshuffle requires a single non-cubemap 2D DDS texture");
+
+    const DXGI_FORMAT baseFormat = Utility::GetBaseFormat(metadata.format);
+    if (baseFormat != DXGI_FORMAT_BC1_TYPELESS && baseFormat != DXGI_FORMAT_BC3_TYPELESS &&
+        baseFormat != DXGI_FORMAT_BC4_TYPELESS && baseFormat != DXGI_FORMAT_BC5_TYPELESS &&
+        baseFormat != DXGI_FORMAT_BC7_TYPELESS)
+        throw ContentInput::Unsupported("GPU unshuffle supports BC1, BC3, BC4, BC5, and BC7 variants only");
+
+    if (!metadata.width || !metadata.height || !metadata.mipLevels)
+        throw std::runtime_error("DDS has invalid dimensions or no mip levels");
+    if (metadata.width % 4 || metadata.height % 4)
+        throw ContentInput::Unsupported("Existing GPU comparison path requires complete 4x4 texture blocks");
+    if (metadata.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+        metadata.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+        throw ContentInput::Unsupported("DDS dimensions exceed the D3D12 2D texture limit");
+
+    GTestParameters params = {};
+    switch (baseFormat)
+    {
+    case DXGI_FORMAT_BC1_TYPELESS: params.baseFormat = GBaseFormat::BC1; break;
+    case DXGI_FORMAT_BC3_TYPELESS: params.baseFormat = GBaseFormat::BC3; break;
+    case DXGI_FORMAT_BC4_TYPELESS: params.baseFormat = GBaseFormat::BC4; break;
+    case DXGI_FORMAT_BC5_TYPELESS: params.baseFormat = GBaseFormat::BC5; break;
+    case DXGI_FORMAT_BC7_TYPELESS: params.baseFormat = GBaseFormat::BC7; break;
+    default: throw std::runtime_error("Unexpected DDS base format");
+    }
+    ValidateContentDispatch(params.baseFormat, (metadata.width / 4) * (metadata.height / 4), m_useUnifiedShader);
+
+    // Mip 0 only. Copy block rows using the loader's actual pitch, not DDS header guesses.
+    const Image* firstMip = image.GetImage(0, 0, 0);
+    if (!firstMip || !firstMip->pixels)
+        throw std::runtime_error("DDS mip 0 is missing");
+    const size_t blockBytes = (baseFormat == DXGI_FORMAT_BC1_TYPELESS ||
+        baseFormat == DXGI_FORMAT_BC4_TYPELESS) ? BC1_BYTES_PER_BLOCK : BC7_BYTES_PER_BLOCK;
+    const size_t blockRows = (metadata.height + 3) / 4;
+    const size_t rowBytes = ((metadata.width + 3) / 4) * blockBytes;
+    const size_t sizeLimit = (std::numeric_limits<size_t>::max)();
+    if (firstMip->rowPitch < rowBytes || firstMip->rowPitch > sizeLimit / blockRows ||
+        firstMip->slicePitch < firstMip->rowPitch * blockRows)
+        throw std::runtime_error("DDS mip 0 has an invalid block row/slice pitch");
+    if (rowBytes > (std::numeric_limits<uint32_t>::max)() / blockRows)
+        throw ContentInput::Unsupported("DDS mip 0 exceeds the GPU unshuffle buffer size limit");
+
+    m_contentData.resize(rowBytes * blockRows);
+    for (size_t row = 0; row < blockRows; ++row)
+        memcpy(m_contentData.data() + row * rowBytes, firstMip->pixels + row * firstMip->rowPitch, rowBytes);
+
+    // Match the encoder's Split eligibility check: reserved-mode payload bytes
+    // cannot roundtrip through Split. The library still covers its ZSTD_ONLY fallback.
+    if (baseFormat == DXGI_FORMAT_BC7_TYPELESS)
+    {
+        for (size_t i = 0; i < m_contentData.size(); i += BC7_BYTES_PER_BLOCK)
+        {
+            if (m_contentData[i] == 0 && std::any_of(m_contentData.begin() + i + 1,
+                m_contentData.begin() + i + BC7_BYTES_PER_BLOCK, [](uint8_t b) { return b != 0; }))
+                throw ContentInput::Unsupported("BC7 Split cannot preserve reserved mode 8 payloads; use the library fallback check");
+        }
+    }
+
+    params.testName = name;
+    params.width = static_cast<uint32_t>(metadata.width);
+    params.height = static_cast<uint32_t>(metadata.height);
+    params.useSpaceCurve = false;
+    if (params.baseFormat == GBaseFormat::BC7)
+    {
+        params.BC7.endpointOrderStrategy = g_endpointOrderStrategies[0];
+        params.BC7.ChunkSize = g_testChunkSizes[0];
+        params.BC7.patternIndex = 0;
+    }
+    else
+    {
+        params.BC1345.microShuffleId = 1;
+    }
+    return params;
+}
+
+bool Game::RunContent(const std::filesystem::path& path, const std::string& name)
+{
+    // Reset even when loading, dispatch, or comparison throws; fixed cases never see file bytes.
+    struct ResetContent
+    {
+        bool& enabled;
+        std::vector<uint8_t>& bytes;
+        ~ResetContent() { enabled = false; bytes.clear(); }
+    } reset{ m_isTextureCase, m_contentData };
+    m_isTextureCase = false;
+    m_contentData.clear();
+    const GTestParameters params = LoadContent(path, name);
+    m_isTextureCase = true;
+    return RunTestWithParams(params);
+}
+
 bool Game::RunTestWithParams(GTestParameters const& params)
 {
 #ifdef NEWBC1345
@@ -1547,26 +1714,31 @@ bool Game::RunTestWithParams(GTestParameters const& params)
         // If the texture has more than 9 blocks, it wraps around and starts again from mode 0. this way the texture is representative of every mode.
         // The color contents of the texture do not matter. All that matter is that each block is constructed conforming to the bc7 specification.
         std::vector<uint8_t> bc7TextureRaw;
-        CreateBC7RawFromMetadata(params.width, params.height, bc7TextureRaw);
-        if (params.BC7.content == SplitContentMode8Only)
+        if (m_isTextureCase)
+            bc7TextureRaw = m_contentData;
+        else
         {
-            std::fill(bc7TextureRaw.begin(), bc7TextureRaw.end(), uint8_t(0));
-        }
-        else if (params.BC7.content == SplitContentNoMode7)
-        {
-            for (size_t i = 0; i < bc7TextureRaw.size(); i += BC7_BYTES_PER_BLOCK)
+            CreateBC7RawFromMetadata(params.width, params.height, bc7TextureRaw);
+            if (params.BC7.content == SplitContentMode8Only)
             {
-                // A mode 7 block's first byte is 0x80 (mode bit 7 alone), a mode 6 block's has bit 6 set and bits 0-5 clear
-                if (bc7TextureRaw[i] == 0x80u)
+                std::fill(bc7TextureRaw.begin(), bc7TextureRaw.end(), uint8_t(0));
+            }
+            else if (params.BC7.content == SplitContentNoMode7)
+            {
+                for (size_t i = 0; i < bc7TextureRaw.size(); i += BC7_BYTES_PER_BLOCK)
                 {
-                    bc7TextureRaw[i] = 0xC0u;
+                    // A mode 7 block's first byte is 0x80 (mode bit 7 alone), a mode 6 block's has bit 6 set and bits 0-5 clear
+                    if (bc7TextureRaw[i] == 0x80u)
+                    {
+                        bc7TextureRaw[i] = 0xC0u;
+                    }
                 }
             }
-        }
-        else if (params.BC7.content == SplitContentFewModes)
-        {
-            std::fill(bc7TextureRaw.begin() + std::min<size_t>(bc7TextureRaw.size(), 36 * BC7_BYTES_PER_BLOCK), bc7TextureRaw.end(),
-                uint8_t(0));
+            else if (params.BC7.content == SplitContentFewModes)
+            {
+                std::fill(bc7TextureRaw.begin() + std::min<size_t>(bc7TextureRaw.size(), 36 * BC7_BYTES_PER_BLOCK), bc7TextureRaw.end(),
+                    uint8_t(0));
+            }
         }
 
         BC7ModeSplitShufflePattern Patterns[8];
@@ -1684,7 +1856,10 @@ bool Game::RunTestWithParams(GTestParameters const& params)
     {
         uint32_t elementSize = gShaderInfo[params.baseFormat].blockSizes;
         std::vector<uint8_t> bcnTextureRaw;
-        CreateBCnRawFromMetadata(params.width, params.height, elementSize, bcnTextureRaw);
+        if (m_isTextureCase)
+            bcnTextureRaw = m_contentData;
+        else
+            CreateBCnRawFromMetadata(params.width, params.height, elementSize, bcnTextureRaw);
 
 #ifdef NEWBC1345
         const bool useHeader = params.BC1345.useHeader;
@@ -2105,13 +2280,15 @@ void Game::CreateBC1345UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffle
         for (size_t i = 0; i < _countof(gShaderInfo); i++)
         {
             auto csBlob = DX::ReadData(shaderInfo[i].fileName.data());
-            DX::ThrowIfFailed(device->CreateRootSignature(0, csBlob.data(), csBlob.size(), IID_PPV_ARGS(m_bcnCSRootSignature[i].ReleaseAndGetAddressOf())));
+            DX::ThrowIfFailed(device->CreateRootSignature(0, csBlob.data(), csBlob.size(), IID_PPV_ARGS(m_bcnCSRootSignature[i].ReleaseAndGetAddressOf())),
+                "CreateRootSignature", shaderInfo[i].fileName.c_str());
             m_bcnCSRootSignature[i]->SetName(shaderInfo[i].signatureName.data());
 
             D3D12_COMPUTE_PIPELINE_STATE_DESC computePSODesc = {};
             computePSODesc.CS = { csBlob.data(), csBlob.size() };
             computePSODesc.pRootSignature = m_bcnCSRootSignature[i].Get();
-            DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_bcnCSPipelineState[i].ReleaseAndGetAddressOf())));
+            DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_bcnCSPipelineState[i].ReleaseAndGetAddressOf())),
+                "CreateComputePipelineState", shaderInfo[i].fileName.c_str());
         }
     }
 
@@ -2258,6 +2435,7 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
     auto device = m_deviceResources->GetD3DDevice();
 
     // Create RootSignature and PSO
+    if (!m_bc7UnshufflePipelinesReady)
     {
         // PREPASS
         auto csBlobPrepass = DX::ReadData(L"PrepassB.cso");
@@ -2367,6 +2545,7 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
             computePSODesc.CS = { csBlob.data(), csBlob.size() };
             DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_unshuffleBinnedCSPSO[i].ReleaseAndGetAddressOf())));
         }
+        m_bc7UnshufflePipelinesReady = true;
     }
 
     // Shuffled buffer data. Since this is going to be accessed as a raw buffer which needs to be 
@@ -2515,7 +2694,8 @@ void Game::CreateBC7UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffledBu
             IID_PPV_ARGS(m_unshufflePassIndirectBuffer.ReleaseAndGetAddressOf())));
     }
 
-    // Execute Indirect command signature
+    // The dispatch signature is device-invariant, like the BC7 pipelines.
+    if (!m_unshufflePassCmdSignature)
     {
         D3D12_INDIRECT_ARGUMENT_DESC arguments[1] = {};
         arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
@@ -2654,25 +2834,7 @@ void Game::CompareAgainstOriginalBC7Data(std::vector<uint8_t> const& BC7Original
 
 void Game::ResetD3D12Resources() 
 {
-    // Prepass
-    m_prepassCSRootSignature.Reset();
-    m_prepassCSPipelineState.Reset();
-
-    // PrefixSum
-    m_prefixSumCSRootSignature.Reset();
-    m_prefixSumCSPipelineState.Reset();
-
-    // Mode Binning
-    m_modeBinningCSRootSignature.Reset();
-    m_modeBinningCSPipelineState.Reset();
-
-    // Unshuffle
-    m_unshuffleCSRootSignature.Reset();
-    for (uint32_t i = 0; i < BC7_MODES_COUNT; ++i) 
-    {
-        m_unshuffleBinnedCSPSO[i].Reset();
-    }
-    m_unshufflePassCmdSignature.Reset();
+    // Retain device-invariant root signatures, PSOs, and command signature between test cases.
 
     // Resources that need allocation
     m_outBCnBuffer.Reset();

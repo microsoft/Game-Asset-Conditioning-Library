@@ -38,6 +38,8 @@ jobs:
 
       - name: Run native tests
         shell: pwsh
+        env:
+          GACL_REQUIRE_ML_MODELS: '1'
         run: |
           $binDir = "${{ github.workspace }}\out\${{ matrix.configuration }}\${{ matrix.platform }}\bin"
           $resultsDir = "${{ github.workspace }}\TestResults"

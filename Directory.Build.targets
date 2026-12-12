@@ -33,6 +33,35 @@
   <Import Condition="Exists('$(VcpkgRoot)scripts\buildsystems\msbuild\vcpkg.targets')"
           Project="$(VcpkgRoot)scripts\buildsystems\msbuild\vcpkg.targets" />
 
+  <PropertyGroup>
+    <GaclRequireMLModels Condition="'$(GaclRequireMLModels)' == '' and '$(GITHUB_ACTIONS)' == 'true'">true</GaclRequireMLModels>
+  </PropertyGroup>
+
+  <Target Name="StageGaclMLModels" AfterTargets="Build"
+          Condition="'$(MSBuildProjectName)' == 'ml_rdo_tests' or '$(MSBuildProjectName)' == 'gaclexe'">
+    <ItemGroup>
+      <_GaclModel Include="$(MSBuildThisFileDirectory)ThirdParty\models\lpips_model.onnx;$(MSBuildThisFileDirectory)ThirdParty\models\vgg_model.onnx" />
+      <_GaclMissingModel Include="@(_GaclModel)" Condition="!Exists('%(Identity)')" />
+      <_GaclExistingModel Include="@(_GaclModel)" Exclude="@(_GaclMissingModel)" />
+    </ItemGroup>
+    <!-- FileInfo constructors are not permitted MSBuild property functions. The
+         built-in hash task detects empty files without cmd.exe or custom tasks. -->
+    <GetFileHash Files="@(_GaclExistingModel)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_GaclHashedModel" />
+    </GetFileHash>
+    <ItemGroup>
+      <_GaclEmptyModel Include="@(_GaclHashedModel)" Condition="'%(FileHash)' == 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855'" />
+      <_GaclAvailableModel Include="@(_GaclExistingModel)" Exclude="@(_GaclEmptyModel)" />
+    </ItemGroup>
+    <Error Condition="'$(GaclRequireMLModels)' == 'true' and '@(_GaclMissingModel);@(_GaclEmptyModel)' != ';'"
+           Text="Missing/empty ML models: @(_GaclMissingModel);@(_GaclEmptyModel). Run Tools\scripts\setupCLER.ps1." />
+    <Warning Condition="'$(GaclRequireMLModels)' != 'true' and '@(_GaclMissingModel);@(_GaclEmptyModel)' != ';'"
+             Text="Missing/empty optional ML models: @(_GaclMissingModel);@(_GaclEmptyModel). Perceptual tests require Tools\scripts\setupCLER.ps1." />
+    <Delete Files="@(_GaclMissingModel->'$(TargetDir)%(Filename)%(Extension)');@(_GaclEmptyModel->'$(TargetDir)%(Filename)%(Extension)')"
+            Condition="'$(GaclRequireMLModels)' != 'true'" />
+    <Copy SourceFiles="@(_GaclAvailableModel)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+
   <Target Name="EnsureVCPKG" BeforeTargets="_CheckForInvalidConfigurationAndPlatform">
     <PropertyGroup>
       <ErrorText>This project requires the VCPKG integration support in Visual Studio. Add the Microsoft.VisualStudio.Component.Vcpkg component to your install.</ErrorText>
