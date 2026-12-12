@@ -45,6 +45,9 @@
     <ClInclude Include="..\..\lib\shuffle\bcnex.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\lib\shuffle\gacltask.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\lib\shuffle\bcnexblockcode.h">
       <Filter>Header Files</Filter>
     </ClInclude>

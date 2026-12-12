@@ -13,6 +13,7 @@
 #include "bc7.h"
 #include "streamheader.h"
 #include "bcnex.h"
+#include "gacltask.h"
 #include "../helpers/Utility.h"
 #include "../helpers/FileUtility.h"
 #include "../helpers/FormatHelper.h"
@@ -1212,7 +1213,7 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #endif
 
     std::vector<uint8_t> outA, outB;
-    thread compressTaskA;
+    GaclTask compressTaskA;
 
     BC7_ModeSplit_Transform(src, srcSize, outA, outB, *opt, *metrics);
 
@@ -1222,7 +1223,7 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #if _DEBUG || GACL_JOINCHK
         validateReverse(outA);
 #endif
-        thread t([&] { outputCache->Compress(std::move(outA), compressedDataA, *params, *errorOut); });
+        GaclTask t([&] { outputCache->Compress(std::move(outA), compressedDataA, *params, *errorOut); });
         compressTaskA.swap(t);
     }
     else
@@ -1255,7 +1256,7 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #ifdef SINGLETHREAD 
 #define ADDTASK(func, ...) func(__VA_ARGS__)
 #else
-#define ADDTASK(func, ...) tasks.push_back(thread(func, __VA_ARGS__))
+#define ADDTASK(func, ...) tasks.push_back(GaclTask(func, __VA_ARGS__))
 #endif
 
 bool GACL_Compression_DefaultRoutinesInstalled();    // shuffle.cpp
@@ -1268,7 +1269,7 @@ HRESULT ShuffleCompress_BC7(
     SHUFFLE_COMPRESS_PARAMETERS& params
 )
 {
-    vector<thread> tasks;
+    vector<GaclTask> tasks;
 
     // non-shuffle compressed output vectors
     vector<uint8_t> noShuffle;

@@ -14,6 +14,7 @@
 #include "../helpers/FormatHelper.h"
 #include "../helpers/Utility.h"
 #include "bcnex.h"
+#include "gacltask.h"
 
 #include <intrin.h>
 #include <immintrin.h>
@@ -358,6 +359,9 @@ PGACL_COMPRESSION_INITROUTINE GACL_Compression_InitRoutine = &GACL_Compression_D
 PGACL_COMPRESSION_COMPRESSROUTINE GACL_Compression_CompressRoutine = &GACL_Compression_DefaultCompressRoutine;
 PGACL_COMPRESSION_CLEANUPROUTINE GACL_Compression_CleanupRoutine = &GACL_Compression_DefaultCleanupRoutine;
 
+PGACL_TASK_LAUNCHROUTINE GACL_Task_LaunchRoutine = nullptr;
+PGACL_TASK_WAITROUTINE GACL_Task_WaitRoutine = nullptr;
+
 
 /*  Whether GACL's default routines are installed, which each encode checks as it sets up its compression.  Only they are known
     to compress with zstd at CompressSettings.Default.ZstdCompressionLevel: a replaced handler's compressor is unknown, and it may
@@ -668,7 +672,7 @@ HRESULT GACL_ShuffleCompress_BCn(
     // the parameters every candidate is first compressed with
     const SHUFFLE_COMPRESS_PARAMETERS* const candParams = twoStage ? &rankParams : &params;
 
-    std::vector<std::thread> tasks;
+    std::vector<GaclTask> tasks;
     std::atomic<HRESULT> lastError = S_OK;
 
     auto compressTask = [&](std::vector<uint8_t>& dest, const uint8_t* src, size_t srcBytes, const SHUFFLE_COMPRESS_PARAMETERS* compressParams)
@@ -711,7 +715,7 @@ HRESULT GACL_ShuffleCompress_BCn(
         {
             continue;
         }
-        tasks.push_back(std::thread([&, pc = &candidate] {
+        tasks.push_back(GaclTask([&, pc = &candidate] {
             Candidate& c = *pc;
             if (c.Id == ex)
             {
@@ -798,10 +802,10 @@ HRESULT GACL_ShuffleCompress_BCn(
                     finalists.push_back(*firstUncoded);
                 }
             }
-            std::vector<std::thread> finalTasks;
+            std::vector<GaclTask> finalTasks;
             for (Candidate* c : finalists)
             {
-                finalTasks.push_back(std::thread([&, c] {
+                finalTasks.push_back(GaclTask([&, c] {
                     compressTask(c->Data, c->Stream.empty() ? c->Src : c->Stream.data(), c->Stream.empty() ? params.SizeInBytes : c->Stream.size(), &params);
                     }));
             }

@@ -16,6 +16,8 @@
 #include <fstream>
 #include <random>
 #include <mutex>
+#include <atomic>
+#include <thread>
 #include <algorithm>
 #include <string>
 #include <cwctype>
@@ -1206,6 +1208,124 @@ TEST(ShuffleCompress, BCn_CompressionRoutineFailure) {
             EXPECT_EQ(GACL_ShuffleCompress_BCn(dest.data(), &tid, &destBytes, params), c.expected) << c.name << ", format " << format;
             EXPECT_EQ(tid, GACL_SHUFFLE_TRANSFORM_NONE) << c.name << ", format " << format;
             EXPECT_EQ(destBytes, 0u) << c.name << ", format " << format;
+        }
+    }
+}
+
+// Task routines as a host might install them (GACL_Task_LaunchRoutine and GACL_Task_WaitRoutine), counting their calls.  Threaded
+// runs each task on a thread of its own, Deferred runs it on the thread that waits for it (as a pool runs a task that hasn't
+// started), and Declined launches none, so GACL runs each task on the calling thread.
+namespace HostTasks
+{
+    enum class Mode { Threaded, Deferred, Declined };
+
+    Mode mode = Mode::Threaded;
+    std::atomic<int> launchCalls{ 0 };
+    std::atomic<int> launched{ 0 };
+    std::atomic<int> waits{ 0 };
+
+    struct Task
+    {
+        PGACL_TASK_FUNCTION function;
+        void* context;
+        std::thread worker;
+    };
+
+    void* Launch(PGACL_TASK_FUNCTION function, void* context)
+    {
+        launchCalls++;
+        if (mode == Mode::Declined)
+        {
+            return nullptr;
+        }
+        launched++;
+        Task* const task = new Task{ function, context };
+        if (mode == Mode::Threaded)
+        {
+            task->worker = std::thread(function, context);
+        }
+        return task;
+    }
+
+    void Wait(void* handle)
+    {
+        waits++;
+        Task* const task = static_cast<Task*>(handle);
+        if (task->worker.joinable())
+        {
+            task->worker.join();
+        }
+        else
+        {
+            task->function(task->context);
+        }
+        delete task;
+    }
+}
+
+// The output doesn't depend on the task routines that run the candidates: it is the same with each HostTasks mode as on GACL's
+// own threads, and with a launch routine but no wait routine, which GACL doesn't call.  BC1 runs the BCn candidate search, BC7
+// (with Split and its content gate) a search of its own.
+TEST(ShuffleCompress, TaskRoutines) {
+    struct RestoreTaskRoutines
+    {
+        ~RestoreTaskRoutines()
+        {
+            GACL_Task_LaunchRoutine = nullptr;
+            GACL_Task_WaitRoutine = nullptr;
+        }
+    } restore;
+
+    const struct
+    {
+        const char* name;
+        HostTasks::Mode mode;
+        PGACL_TASK_WAITROUTINE wait;
+    } cases[] = {
+        { "threaded", HostTasks::Mode::Threaded, &HostTasks::Wait },
+        { "deferred", HostTasks::Mode::Deferred, &HostTasks::Wait },
+        { "declined", HostTasks::Mode::Declined, &HostTasks::Wait },
+        { "no wait routine", HostTasks::Mode::Threaded, nullptr },
+    };
+    const filesystem::path files[] = { BlackboardEraser_albedo_1k_1k_BC1, GetAssetsDirectory() / "BC7mip0" / L"BlackboardEraser_albedo.DDS" };
+
+    for (const filesystem::path& file : files)
+    {
+        // at GACL's default level, on up to 128 KB of the texture
+        GACL_SHUFFLE_TRANSFORM expectedTid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_EXPERIMENTAL;
+        vector<uint8_t> expected;
+        ASSERT_EQ(ValidateRoundTripShuffleCompress(file, expectedTid, true, expected, 0, 128 * 1024), S_OK) << file;
+
+        for (const auto& c : cases)
+        {
+            HostTasks::mode = c.mode;
+            HostTasks::launchCalls = 0;
+            HostTasks::launched = 0;
+            HostTasks::waits = 0;
+            GACL_Task_LaunchRoutine = &HostTasks::Launch;
+            GACL_Task_WaitRoutine = c.wait;
+
+            GACL_SHUFFLE_TRANSFORM tid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_EXPERIMENTAL;
+            vector<uint8_t> sc;
+            EXPECT_EQ(ValidateRoundTripShuffleCompress(file, tid, true, sc, 0, 128 * 1024), S_OK) << file << ", " << c.name;
+            GACL_Task_LaunchRoutine = nullptr;
+            GACL_Task_WaitRoutine = nullptr;
+
+            EXPECT_EQ(tid, expectedTid) << file << ", " << c.name;
+            EXPECT_TRUE(sc == expected) << file << ", " << c.name;
+            const int launchCalls = HostTasks::launchCalls;
+            const int launched = HostTasks::launched;
+            const int waits = HostTasks::waits;
+            if (c.wait != nullptr)
+            {
+                EXPECT_GT(launchCalls, 0) << file << ", " << c.name;
+            }
+            else
+            {
+                EXPECT_EQ(launchCalls, 0) << file << ", " << c.name;
+            }
+            EXPECT_EQ(launched, c.mode == HostTasks::Mode::Declined ? 0 : launchCalls) << file << ", " << c.name;
+            EXPECT_EQ(waits, launched) << file << ", " << c.name;
         }
     }
 }
