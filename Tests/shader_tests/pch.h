@@ -88,10 +88,16 @@ namespace DX
     };
 
     // Helper utility converts D3D API failures into exceptions.
-    inline void ThrowIfFailed(HRESULT hr)
+    inline void ThrowIfFailed(HRESULT hr, const char* operation = nullptr, const wchar_t* shader = nullptr)
     {
         if (FAILED(hr))
         {
+            if (operation)
+            {
+                fprintf(stderr, "D3D12 failure: %s; shader=%ls; HRESULT=%08X\n",
+                    operation, shader ? shader : L"n/a", static_cast<unsigned int>(hr));
+                fflush(stderr);
+            }
             // Set a breakpoint on this line to catch DirectX API errors
             throw com_exception(hr);
         }

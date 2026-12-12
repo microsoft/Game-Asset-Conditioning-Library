@@ -17,6 +17,9 @@
 #include <filesystem>
 #include <limits>
 #include <sstream>
+#if defined(_M_IX86) || defined(_M_X64)
+#include <intrin.h>
+#endif
 
 extern void ExitGame() noexcept;
 
@@ -182,6 +185,26 @@ Game::Game() noexcept(false) :
 // Initialize the Direct3D resources required to run.
 void Game::Initialize(LPWSTR lpCmdLine)
 {
+#if defined(_M_IX86) || defined(_M_X64)
+    int cpuInfo[4] = {};
+    __cpuid(cpuInfo, 0);
+    const unsigned int maxBasicLeaf = static_cast<unsigned int>(cpuInfo[0]);
+    if (maxBasicLeaf >= 7)
+    {
+        __cpuidex(cpuInfo, 7, 0);
+        const unsigned int leaf7Ebx = static_cast<unsigned int>(cpuInfo[1]);
+        printf("CPU CPUID: maxBasicLeaf=%u; leaf7.subleaf0.EBX=%08X; BMI2=%u\n",
+            maxBasicLeaf, leaf7Ebx, (leaf7Ebx >> 8) & 1u);
+    }
+    else
+    {
+        printf("CPU CPUID: maxBasicLeaf=%u; leaf7 unavailable; BMI2=0\n", maxBasicLeaf);
+    }
+#else
+    printf("CPU CPUID: unavailable on this architecture\n");
+#endif
+    fflush(stdout);
+
     int numArgs = 0;
     LPWSTR* argList = CommandLineToArgvW(lpCmdLine, &numArgs);
 
@@ -229,7 +252,12 @@ void Game::Initialize(LPWSTR lpCmdLine)
 
     auto device = m_deviceResources->GetD3DDevice();
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
-    DX::ThrowIfFailed(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)));
+    DX::ThrowIfFailed(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)),
+        "CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1)");
+    printf("D3D12 OPTIONS1: WaveOps=%u; WaveLaneCountMin=%u; WaveLaneCountMax=%u; TotalLaneCount=%u\n",
+        static_cast<unsigned int>(options1.WaveOps), options1.WaveLaneCountMin,
+        options1.WaveLaneCountMax, options1.TotalLaneCount);
+    fflush(stdout);
     m_minHWSupportedWaveSize = options1.WaveLaneCountMin;
     m_maxHWSupportedWaveSize = options1.WaveLaneCountMax;
 }
@@ -2226,13 +2254,15 @@ void Game::CreateBC1345UnshufflePassD3D12Resources(std::vector<uint8_t>& shuffle
         for (size_t i = 0; i < _countof(gShaderInfo); i++)
         {
             auto csBlob = DX::ReadData(shaderInfo[i].fileName.data());
-            DX::ThrowIfFailed(device->CreateRootSignature(0, csBlob.data(), csBlob.size(), IID_PPV_ARGS(m_bcnCSRootSignature[i].ReleaseAndGetAddressOf())));
+            DX::ThrowIfFailed(device->CreateRootSignature(0, csBlob.data(), csBlob.size(), IID_PPV_ARGS(m_bcnCSRootSignature[i].ReleaseAndGetAddressOf())),
+                "CreateRootSignature", shaderInfo[i].fileName.c_str());
             m_bcnCSRootSignature[i]->SetName(shaderInfo[i].signatureName.data());
 
             D3D12_COMPUTE_PIPELINE_STATE_DESC computePSODesc = {};
             computePSODesc.CS = { csBlob.data(), csBlob.size() };
             computePSODesc.pRootSignature = m_bcnCSRootSignature[i].Get();
-            DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_bcnCSPipelineState[i].ReleaseAndGetAddressOf())));
+            DX::ThrowIfFailed(device->CreateComputePipelineState(&computePSODesc, IID_PPV_ARGS(m_bcnCSPipelineState[i].ReleaseAndGetAddressOf())),
+                "CreateComputePipelineState", shaderInfo[i].fileName.c_str());
         }
     }
 
