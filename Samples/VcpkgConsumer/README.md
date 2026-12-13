@@ -132,7 +132,8 @@ If you compress with zstd yourself instead:
   `GACL_Compression_CompressBuffer()`, or `GACL_ShuffleCompress_BCn()` for texture
   data. If you need the `ZSTD_CCtx` itself — streaming, dictionaries, a reused
   context — `GACL_Compression_DefaultInitRoutine()` returns one already configured,
-  and `GACL_Compression_DefaultCleanupRoutine()` frees it.
+  and `GACL_Compression_DefaultCleanupRoutine()` releases it (each thread keeps one
+  for its next init, and frees it when the thread exits).
 
 The emitted frame declares a window of *at most* 256 KB — zstd reduces it further
 for small inputs, and a decoder provisioned for 256 KB accepts any frame declaring

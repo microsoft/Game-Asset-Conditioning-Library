@@ -25,6 +25,7 @@
 #include <vector>
 #include <atomic>
 #include <algorithm>
+#include <cstdlib>
 
 
 /* Applies or reverses a screen space adjacency curve to texture data to improve compression later */
@@ -267,6 +268,122 @@ namespace
 
         return status;
     }
+
+    /*  Each thread's reusable zstd contexts, freed when the thread exits.  A zstd context allocates its workspace (megabytes at
+        GACL's levels) on its first compression and frees it with the context, and the encoders compress many streams at once
+        on many threads: a new context for each compression serializes them on the heap.  zstd's output doesn't depend on
+        whether its context is new or reused.  */
+
+    struct ThreadContexts
+    {
+        ZSTD_CCtx* idleDefault = nullptr;       // released by the default cleanup routine, for the thread's next default init
+        ZSTD_CCtx* scratch = nullptr;           // GACL_ScratchCompress's static context, in scratchMemory
+        void* scratchMemory = nullptr;
+        size_t scratchBytes = 0;
+        bool closed = false;                    // destroyed as the thread exits: from then on contexts aren't kept
+
+        ~ThreadContexts()
+        {
+            closed = true;
+            ZSTD_freeCCtx(idleDefault);
+            idleDefault = nullptr;
+            scratch = nullptr;
+            free(scratchMemory);
+            scratchMemory = nullptr;
+            scratchBytes = 0;
+        }
+    };
+
+    thread_local ThreadContexts t_contexts;
+
+    /*  Keeps a default routine context for the thread's next default init, or frees it if the thread already keeps one  */
+
+    void GACL_ReleaseDefaultContext(ZSTD_CCtx* cctx)
+    {
+        ThreadContexts& contexts = t_contexts;
+        if (cctx != nullptr && contexts.idleDefault == nullptr && !contexts.closed)
+        {
+            contexts.idleDefault = cctx;
+        }
+        else
+        {
+            ZSTD_freeCCtx(cctx);
+        }
+    }
+
+    /*  ZSTD_compress at the level with cParams null, otherwise ZSTD_compress2 with the level and cParams  */
+
+    size_t GACL_CompressWith(ZSTD_CCtx* cctx, void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level, const ZSTD_compressionParameters* cParams)
+    {
+        if (cParams == nullptr)
+        {
+            return ZSTD_compressCCtx(cctx, dst, dstCapacity, src, srcSize, level);
+        }
+
+        size_t status = ZSTD_CCtx_reset(cctx, ZSTD_reset_session_and_parameters);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level);
+        if (!ZSTD_isError(status)) status = ZSTD_CCtx_setCParams(cctx, *cParams);
+        if (!ZSTD_isError(status)) status = ZSTD_compress2(cctx, dst, dstCapacity, src, srcSize);
+        return status;
+    }
+
+    size_t GACL_ScratchCompressWith(void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level, const ZSTD_compressionParameters* cParams)
+    {
+        ThreadContexts& contexts = t_contexts;
+        if (!contexts.closed)
+        {
+            const ZSTD_compressionParameters cp = cParams != nullptr ? *cParams : ZSTD_getCParams(level, srcSize, 0);
+            const size_t needed = ZSTD_estimateCCtxSize_usingCParams(ZSTD_adjustCParams(cp, srcSize, 0));
+            if (needed > contexts.scratchBytes)
+            {
+                free(contexts.scratchMemory);
+                contexts.scratchBytes = std::max(needed, contexts.scratchBytes + contexts.scratchBytes / 2);
+                contexts.scratchMemory = malloc(contexts.scratchBytes);
+                contexts.scratch = contexts.scratchMemory != nullptr ? ZSTD_initStaticCCtx(contexts.scratchMemory, contexts.scratchBytes) : nullptr;
+                if (contexts.scratch == nullptr)
+                {
+                    free(contexts.scratchMemory);
+                    contexts.scratchMemory = nullptr;
+                    contexts.scratchBytes = 0;
+                }
+            }
+
+            if (contexts.scratch != nullptr)
+            {
+                const size_t status = GACL_CompressWith(contexts.scratch, dst, dstCapacity, src, srcSize, level, cParams);
+                if (!ZSTD_isError(status))
+                {
+                    return status;
+                }
+            }
+        }
+
+        ZSTD_CCtx* const cctx = ZSTD_createCCtx();
+        if (cctx == nullptr)
+        {
+            return static_cast<size_t>(-ZSTD_error_memory_allocation);
+        }
+        const size_t status = GACL_CompressWith(cctx, dst, dstCapacity, src, srcSize, level, cParams);
+        ZSTD_freeCCtx(cctx);
+        return status;
+    }
+}
+
+
+/*  One-shot zstd compression for GACL's internal trials (the BC7 content gate probe and the BC7 Split section trials), on the
+    calling thread's scratch context: a static context in a workspace that only grows, sized by zstd's estimate for the
+    parameters, so the trials stop allocating once it fits the largest they use.  Without cParams it compresses as
+    ZSTD_compress at the level, with them as ZSTD_compress2 with the level and cParams.  Should the scratch context fail, a
+    new context repeats the compression, so the result is always that of a new context.  */
+
+size_t GACL_ScratchCompress(void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level)
+{
+    return GACL_ScratchCompressWith(dst, dstCapacity, src, srcSize, level, nullptr);
+}
+
+size_t GACL_ScratchCompress(void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level, const ZSTD_compressionParameters& cParams)
+{
+    return GACL_ScratchCompressWith(dst, dstCapacity, src, srcSize, level, &cParams);
 }
 
 
@@ -282,17 +399,30 @@ HRESULT GACL_Compression_DefaultInitRoutine(
     // Minimum recommended compression settings = 3-byte minimum match size, which requires btopt or higher strategy
     // Scale the compression level up if the minimum is not met
 
-    ZSTD_CCtx* cctx = ZSTD_createCCtx();
+    // the context the thread's last default cleanup released, if it kept one
+    ThreadContexts& contexts = t_contexts;
+    ZSTD_CCtx* cctx = contexts.idleDefault;
+    contexts.idleDefault = nullptr;
+    if (nullptr == cctx)
+    {
+        cctx = ZSTD_createCCtx();
+    }
     if (nullptr == cctx)
     {
         return E_OUTOFMEMORY;
     }
 
-    size_t status = GACL_ConfigureCompressionContext(
-        cctx,
-        params->SizeInBytes,
-        int(params->CompressSettings.Default.ZstdCompressionLevel),
-        int(params->CompressSettings.Default.TargetBlockSize));
+    // a released context keeps no parameters, dictionaries or session state from its last use
+    size_t status = ZSTD_CCtx_reset(cctx, ZSTD_reset_session_and_parameters);
+
+    if (!ZSTD_isError(status))
+    {
+        status = GACL_ConfigureCompressionContext(
+            cctx,
+            params->SizeInBytes,
+            int(params->CompressSettings.Default.ZstdCompressionLevel),
+            int(params->CompressSettings.Default.TargetBlockSize));
+    }
 
     if (!ZSTD_isError(status))
     {
@@ -303,7 +433,7 @@ HRESULT GACL_Compression_DefaultInitRoutine(
     {
         std::wstring message = Utility::UTF8ToWideString(ZSTD_getErrorName(status));
         Utility::Printf(GACL_Logging_Priority_High, message.c_str());
-        if (cctx) ZSTD_freeCCtx(cctx);
+        GACL_ReleaseDefaultContext(cctx);
         return E_FAIL;
     }
     else
@@ -345,13 +475,13 @@ HRESULT GACL_Compression_DefaultCompressRoutine(
 }
 
 
-/*  Default zstd compression cleanup */
+/*  Default zstd compression cleanup, which keeps the context for the thread's next default init (one per thread)  */
 
 HRESULT GACL_Compression_DefaultCleanupRoutine(
     _In_ void* pContext
 )
 {
-    ZSTD_freeCCtx(reinterpret_cast<ZSTD_CCtx*>(pContext));
+    GACL_ReleaseDefaultContext(reinterpret_cast<ZSTD_CCtx*>(pContext));
     return S_OK;
 }
 

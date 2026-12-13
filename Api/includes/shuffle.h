@@ -243,9 +243,10 @@ GACL_API HRESULT GACL_Compression_DefaultCompressRoutine(
 /// <summary>
 /// Default compression cleanup routine.
 ///
-/// Frees the zstd compression context.
+/// Releases a zstd compression context from the default init routine.  Each thread keeps one released context for its
+/// next default init (reset to its initial state there), and frees the rest; a kept context is freed when the thread exits.
 /// </summary>
-/// <param name="pContext">Pointer to previously allocated compression context.</param>
+/// <param name="pContext">Pointer to a compression context previously returned by the default init routine.</param>
 /// <returns>HRESULT indicating success or failure</returns>
 
 GACL_API HRESULT GACL_Compression_DefaultCleanupRoutine(

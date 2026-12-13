@@ -1330,6 +1330,52 @@ TEST(ShuffleCompress, TaskRoutines) {
     }
 }
 
+// The default cleanup routine keeps the context it releases for the thread's next default init, which resets it: settings a host
+// made on the context (here a checksum and a dictionary) don't reach the next stream, which matches a new context's
+TEST(ShuffleCompress, DefaultInitResetsKeptContext) {
+    const vector<uint8_t> src = MakePatternedBuffer(256 * 1024);
+    const SHUFFLE_COMPRESS_PARAMETERS params = { src.size(), DXGI_FORMAT_BC1_UNORM, src.data(), { 19, 1 << 14 } };
+
+    // compresses src with the default routines, after making the host's settings if asked, and returns the context in *used
+    auto compress = [&](bool hostSettings, void** used)
+    {
+        void* context = nullptr;
+        size_t destBytes = 0;
+        vector<uint8_t> dest;
+        EXPECT_EQ(GACL_Compression_DefaultInitRoutine(&context, &destBytes, &params), S_OK);
+        if (context != nullptr)
+        {
+            if (hostSettings)
+            {
+                ZSTD_CCtx* const cctx = static_cast<ZSTD_CCtx*>(context);
+                EXPECT_FALSE(ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)));
+                EXPECT_FALSE(ZSTD_isError(ZSTD_CCtx_loadDictionary(cctx, src.data(), 4096)));
+            }
+            dest.resize(destBytes);
+            EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(context, dest.data(), &destBytes, src.data(), src.size()), S_OK);
+            dest.resize(destBytes);
+            EXPECT_EQ(GACL_Compression_DefaultCleanupRoutine(context), S_OK);
+        }
+        *used = context;
+        return dest;
+    };
+
+    // each thread starts without a kept context
+    vector<uint8_t> expected, withSettings, afterSettings;
+    void* fresh = nullptr;
+    void* first = nullptr;
+    void* second = nullptr;
+    std::thread([&] { expected = compress(false, &fresh); }).join();
+    std::thread([&] {
+        withSettings = compress(true, &first);
+        afterSettings = compress(false, &second);
+    }).join();
+
+    EXPECT_FALSE(withSettings == expected);     // the settings change the stream
+    EXPECT_EQ(second, first);                   // the second init has the context the first cleanup kept
+    EXPECT_TRUE(afterSettings == expected);     // reset as a new context
+}
+
 // A BC7_EX request also tries the curve-only stream (the curved blocks unshuffled, parameter 2 BCNEX_UNSHUFFLED), which
 // beats Join on these two masks
 TEST(ShuffleCompress, LargeBC7_ShuffleCompress_CurveOnly) {
