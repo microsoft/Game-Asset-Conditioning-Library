@@ -68,10 +68,30 @@ The `CLER test skipped` line is absent when the port is built with
 `"default-features": false`.
 
 `ctest` reports **1 test**. A second test, `gacl_consumer_cler`, is registered only
-when GACL was built with CLER *and* the ONNX models are present. Without them it does
-not appear in `ctest -N` at all - so `1/1 passed` reports only `gacl_consumer_runs`;
-the CLER path was not exercised. Generating the models is described under the `cler`
-feature in the port's `usage` file.
+when GACL was built with CLER and both ONNX files exist in the configured model
+directory. Generate the models with the installed port's `setupCLER.ps1`, as
+shown in its `usage` file, then configure the sample and run CTest:
+
+```powershell
+$models = (Resolve-Path "..\..\ThirdParty\models").Path
+cmake -B build -DGACL_MODELS_DIR="$models"
+ctest --test-dir build -C Release --output-on-failure
+```
+
+The sample passes that directory as the runtime `GACL_MODELS_DIR` environment
+variable for `gacl_consumer_cler`. It does not copy models into the output folder.
+For a direct launch, set the environment variable yourself:
+
+```powershell
+$env:GACL_MODELS_DIR = $models
+& .\build\Release\gacl_consumer.exe --test-cler
+```
+
+Alternatively, deploy both `.onnx` files beside the executable. GACL otherwise
+looks there by default. A CMake `-D` value alone does not affect a direct launch.
+The current smoke test uses MSE, so it checks the CLER API path, not ONNX model
+inference or model validity. Missing models leave only `gacl_consumer_runs`
+registered, and `1/1 passed` does not exercise CLER.
 
 ---
 

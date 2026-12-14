@@ -42,7 +42,7 @@ namespace gacl_exe_tests_with_real_images {
 
         static std::filesystem::path GetAssetsDirectory()
         {
-            return std::filesystem::current_path() / "test_assets";
+            return GetGaclExePath().parent_path() / "test_assets";
         }
 
         static std::filesystem::path GetOutputDirectory()

@@ -79,12 +79,26 @@ void DeviceResources::CreateDeviceResources(bool forceWarp)
     ComPtr<IDXGIAdapter1> adapter;
     GetAdapter(adapter.GetAddressOf(), forceWarp);
 
+    DXGI_ADAPTER_DESC1 selectedAdapter = {};
+    const HRESULT adapterDescResult = adapter->GetDesc1(&selectedAdapter);
+    if (SUCCEEDED(adapterDescResult))
+    {
+        printf("Selected D3D12 adapter: %ls; VendorId=%04X; DeviceId=%04X; SubSysId=%08X; Revision=%u; Flags=%u\n",
+            selectedAdapter.Description, selectedAdapter.VendorId, selectedAdapter.DeviceId,
+            selectedAdapter.SubSysId, selectedAdapter.Revision, selectedAdapter.Flags);
+    }
+    else
+    {
+        printf("Selected D3D12 adapter: GetDesc1 failed; HRESULT=%08X\n", static_cast<unsigned int>(adapterDescResult));
+    }
+    fflush(stdout);
+
     // Create the DX12 API device object.
     DX::ThrowIfFailed(D3D12CreateDevice(
         adapter.Get(),
         D3D_FEATURE_LEVEL_11_0,
         IID_PPV_ARGS(m_d3dDevice.ReleaseAndGetAddressOf())
-    ));
+    ), "D3D12CreateDevice");
 
     m_d3dDevice->SetName(L"D3dDevice");
 

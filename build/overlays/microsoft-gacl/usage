@@ -49,9 +49,17 @@ package - they are about 65 MB and you generate them once:
     pwsh <your build dir>/vcpkg_installed/<triplet>/tools/microsoft-gacl/setupCLER.ps1 `
          -ModelsDir "C:\<your project>\ThirdParty\models"
 
-Then point your build at them, or GACL runs without CLER:
+At runtime, GACL loads both models from the executable directory unless the
+GACL_MODELS_DIR environment variable selects another directory:
 
-    cmake -B build -DGACL_MODELS_DIR="C:\<your project>\ThirdParty\models"
+    $env:GACL_MODELS_DIR = "C:\<your project>\ThirdParty\models"
+    & "C:\<your project>\build\Release\your-app.exe"
+
+Alternatively, copy both .onnx files beside your executable. A CMake
+-DGACL_MODELS_DIR value alone does not set the runtime environment or deploy
+models. The VcpkgConsumer sample forwards its configured directory to CTest;
+other consumers must arrange their own runtime environment or deployment.
+Missing or invalid models cause perceptual metrics to fall back to MSE.
 
 Generating the models needs Python 3.12 and uv, and downloads about 2 GB of
 PyTorch. No GPU is required - the export runs on CPU.
