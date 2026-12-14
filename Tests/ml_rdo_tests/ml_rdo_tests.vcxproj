@@ -145,6 +145,11 @@
     <ProjectReference Include="..\..\Api\gacllib\gacllib.vcxproj">
       <Project>{8a56e116-4e72-44e0-aa08-dd46ef9333bd}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\Api\gaclexe\gaclexe.vcxproj">
+      <Project>{cd3f214e-2bc3-4b3a-b87f-ed31ec8ae4c6}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="PostBuild" AfterTargets="Build">

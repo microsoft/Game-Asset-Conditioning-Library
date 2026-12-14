@@ -25,10 +25,10 @@ enable_testing()
 add_test(NAME gacl_consumer_runs COMMAND gacl_consumer)
 
 # Optional CLER smoke test: only registered when ONNX models are present.
-# Run setupCLER.ps1 first, then re-run cmake or just invoke the test manually:
-#   build\Debug\gacl_consumer.exe --test-cler
+# Pass the configured directory to the runtime, not only to test discovery.
 if(DEFINED GACL_MODELS_DIR)
-    set(_models_dir "${GACL_MODELS_DIR}")
+    get_filename_component(_models_dir "${GACL_MODELS_DIR}" ABSOLUTE
+        BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 else()
     # Default: repo root / ThirdParty / models  (works for in-repo builds)
     get_filename_component(_models_dir
@@ -44,7 +44,8 @@ endif()
 
 if(_gacl_cler_enabled AND EXISTS "${_models_dir}/lpips_model.onnx" AND EXISTS "${_models_dir}/vgg_model.onnx")
     message(STATUS "CLER ONNX models found at ${_models_dir} — enabling CLER smoke test")
-    add_test(NAME gacl_consumer_cler COMMAND gacl_consumer --test-cler)
+    add_test(NAME gacl_consumer_cler COMMAND "${CMAKE_COMMAND}" -E env
+        "GACL_MODELS_DIR=${_models_dir}" $<TARGET_FILE:gacl_consumer> --test-cler)
 else()
     message(STATUS "CLER smoke test disabled (requires GACL built with CLER and ONNX models present)")
 endif()

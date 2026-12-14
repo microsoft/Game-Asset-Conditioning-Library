@@ -191,7 +191,6 @@ namespace
         {
             const DWORD exitCode = RunGacl(executable, copiedInput, work.path);
             EXPECT_NE(exitCode, 0u) << "gacl.exe accepted a malformed/unreadable DDS";
-            EXPECT_TRUE(SameFileBytes(file, copiedInput)) << "Original DDS or isolated copy changed";
             FAIL() << "Malformed/unreadable DDS (DirectXTex HRESULT " << static_cast<unsigned long>(loaded)
                 << "); gacl.exe exit code " << exitCode;
         }
@@ -204,7 +203,6 @@ namespace
         }
 
         const DWORD exitCode = RunGacl(executable, copiedInput, work.path);
-        EXPECT_TRUE(SameFileBytes(file, copiedInput)) << "Original DDS or isolated copy changed";
         ASSERT_EQ(exitCode, 0u) << "gacl.exe shuffle/compress failed";
 
         size_t exportCount = 0;
@@ -245,6 +243,27 @@ void RegisterGaclExeContentTests(const std::filesystem::path& input)
     {
         ValidateGaclFile(file.path);
     });
+}
+
+TEST(GaclExe, ShuffleCompressPreservesInput)
+{
+    const auto executable = GaclExecutable();
+    WorkDirectory work;
+    const auto fixture = work.path / L"original.dds";
+    DirectX::ScratchImage image;
+    ASSERT_TRUE(SUCCEEDED(image.Initialize2D(DXGI_FORMAT_BC1_UNORM, 4, 4, 1, 1)));
+    std::memset(image.GetPixels(), 0, image.GetPixelsSize());
+    ASSERT_TRUE(SUCCEEDED(DirectX::SaveToDDSFile(image.GetImages(), image.GetImageCount(),
+        image.GetMetadata(), DirectX::DDS_FLAGS_NONE, fixture.c_str())));
+
+    const auto input = work.path / L"input.dds";
+    fs::copy_file(fixture, input);
+    fs::create_directory(work.path / L"exports");
+
+    const DWORD exitCode = RunGacl(executable, input, work.path);
+    EXPECT_TRUE(SameFileBytes(fixture, input)) << "gacl.exe modified its input DDS in place";
+    ASSERT_EQ(exitCode, 0u) << "gacl.exe shuffle/compress failed";
+    EXPECT_TRUE(fs::is_regular_file(work.path / L"processed.dds")) << "gacl.exe produced no output DDS";
 }
 
 // Basic sanity test

@@ -37,8 +37,9 @@
     <GaclRequireMLModels Condition="'$(GaclRequireMLModels)' == '' and '$(GITHUB_ACTIONS)' == 'true'">true</GaclRequireMLModels>
   </PropertyGroup>
 
+  <!-- gaclexe owns the shared output models; ML tests build it via ProjectReference. -->
   <Target Name="StageGaclMLModels" AfterTargets="Build"
-          Condition="'$(MSBuildProjectName)' == 'ml_rdo_tests' or '$(MSBuildProjectName)' == 'gaclexe'">
+          Condition="'$(MSBuildProjectName)' == 'gaclexe'">
     <ItemGroup>
       <_GaclModel Include="$(MSBuildThisFileDirectory)ThirdParty\models\lpips_model.onnx;$(MSBuildThisFileDirectory)ThirdParty\models\vgg_model.onnx" />
       <_GaclMissingModel Include="@(_GaclModel)" Condition="!Exists('%(Identity)')" />

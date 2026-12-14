@@ -14,9 +14,10 @@
 //   cmake --build build
 //   ctest --test-dir build --output-on-failure
 //
-// CLER smoke test (optional — requires ONNX models):
-//   Run setupCLER.ps1 first to generate ThirdParty/models/*.onnx, then:
-//   build\Debug\gacl_consumer.exe --test-cler
+// CLER smoke test:
+//   Configure -DGACL_MODELS_DIR=<model directory>, then run ctest.
+//   For direct launches, put the models beside the executable or set the
+//   GACL_MODELS_DIR environment variable before --test-cler.
 
 #include <gacl/gacl.h>
 #include <gacl/shuffle.h>
