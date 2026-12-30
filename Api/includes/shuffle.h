@@ -177,6 +177,25 @@ GACL_API extern PGACL_COMPRESSION_COMPRESSROUTINE GACL_Compression_CompressRouti
 GACL_API extern PGACL_COMPRESSION_CLEANUPROUTINE GACL_Compression_CleanupRoutine;
 
 
+typedef void(*PGACL_TASK_FUNCTION) (_In_ void* taskContext);
+typedef void* (*PGACL_TASK_LAUNCHROUTINE) (_In_ PGACL_TASK_FUNCTION function, _In_ void* taskContext);
+typedef void(*PGACL_TASK_WAITROUTINE) (_In_ void* task);
+
+// Replaceable task routines, unset by default.  GACL_ShuffleCompress_BCn runs its candidate transforms concurrently, by default
+// each on a std::thread of its own.  Creating a thread costs little in a small process, but in one with many DLLs loaded every
+// thread start and exit runs each DLL's thread notification under the loader lock, which can serialize the encodes.  A host
+// with a thread pool or task system can run the candidates on it instead, by installing both routines before its first GACL
+// call (set both or neither, and leave them while any GACL call is in progress):
+//   * The launch routine starts function(taskContext), and returns a handle for it, or nullptr to decline the task, which GACL
+//     then runs on the calling thread itself.  Tasks may launch tasks of their own.
+//   * The wait routine is called once for each handle, from the thread that launched the task, and returns once
+//     function(taskContext) has returned, after which the handle is no longer used.  To keep nested waits from starving the
+//     pool, it should run the task on the waiting thread if the task has not started yet.
+// The encoded output doesn't depend on which routines run the candidates.
+GACL_API extern PGACL_TASK_LAUNCHROUTINE GACL_Task_LaunchRoutine;
+GACL_API extern PGACL_TASK_WAITROUTINE GACL_Task_WaitRoutine;
+
+
 /// <summary>
 /// Default compression init routine.
 ///
@@ -224,9 +243,10 @@ GACL_API HRESULT GACL_Compression_DefaultCompressRoutine(
 /// <summary>
 /// Default compression cleanup routine.
 ///
-/// Frees the zstd compression context.
+/// Releases a zstd compression context from the default init routine.  Each thread keeps one released context for its
+/// next default init (reset to its initial state there), and frees the rest; a kept context is freed when the thread exits.
 /// </summary>
-/// <param name="pContext">Pointer to previously allocated compression context.</param>
+/// <param name="pContext">Pointer to a compression context previously returned by the default init routine.</param>
 /// <returns>HRESULT indicating success or failure</returns>
 
 GACL_API HRESULT GACL_Compression_DefaultCleanupRoutine(

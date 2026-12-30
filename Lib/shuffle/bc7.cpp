@@ -13,6 +13,7 @@
 #include "bc7.h"
 #include "streamheader.h"
 #include "bcnex.h"
+#include "gacltask.h"
 #include "../helpers/Utility.h"
 #include "../helpers/FileUtility.h"
 #include "../helpers/FormatHelper.h"
@@ -1212,7 +1213,7 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #endif
 
     std::vector<uint8_t> outA, outB;
-    thread compressTaskA;
+    GaclTask compressTaskA;
 
     BC7_ModeSplit_Transform(src, srcSize, outA, outB, *opt, *metrics);
 
@@ -1222,7 +1223,7 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #if _DEBUG || GACL_JOINCHK
         validateReverse(outA);
 #endif
-        thread t([&] { outputCache->Compress(std::move(outA), compressedDataA, *params, *errorOut); });
+        GaclTask t([&] { outputCache->Compress(std::move(outA), compressedDataA, *params, *errorOut); });
         compressTaskA.swap(t);
     }
     else
@@ -1255,10 +1256,11 @@ static void strat_BC7_SplitMode(const uint8_t* src, size_t srcSize, BC7ModeSplit
 #ifdef SINGLETHREAD 
 #define ADDTASK(func, ...) func(__VA_ARGS__)
 #else
-#define ADDTASK(func, ...) tasks.push_back(thread(func, __VA_ARGS__))
+#define ADDTASK(func, ...) tasks.push_back(GaclTask(func, __VA_ARGS__))
 #endif
 
 bool GACL_Compression_DefaultRoutinesInstalled();    // shuffle.cpp
+size_t GACL_ScratchCompress(void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level);    // shuffle.cpp
 
 _Success_(return == S_OK)
 HRESULT ShuffleCompress_BC7(
@@ -1268,7 +1270,7 @@ HRESULT ShuffleCompress_BC7(
     SHUFFLE_COMPRESS_PARAMETERS& params
 )
 {
-    vector<thread> tasks;
+    vector<GaclTask> tasks;
 
     // non-shuffle compressed output vectors
     vector<uint8_t> noShuffle;
@@ -1379,7 +1381,7 @@ HRESULT ShuffleCompress_BC7(
         vector<uint8_t> probe(ZSTD_compressBound(srcSize));
         // TextureData can be null (no uncurved transforms): the curved source stands in
         const uint8_t* const probeSrc = srcforUncurvedTransforms != nullptr ? srcforUncurvedTransforms : srcForCurvedTransforms;
-        const size_t probeSize = ZSTD_compress(probe.data(), probe.size(), probeSrc, srcSize, gateRankLevel);
+        const size_t probeSize = GACL_ScratchCompress(probe.data(), probe.size(), probeSrc, srcSize, gateRankLevel);
         gate = !ZSTD_isError(probeSize) && probeSize * 4 < srcSize ? ContentGate::Fast : ContentGate::Safe;
     }
     SHUFFLE_COMPRESS_PARAMETERS rankParams = params;

@@ -16,6 +16,8 @@
 #include <fstream>
 #include <random>
 #include <mutex>
+#include <atomic>
+#include <thread>
 #include <algorithm>
 #include <string>
 #include <cwctype>
@@ -1208,6 +1210,170 @@ TEST(ShuffleCompress, BCn_CompressionRoutineFailure) {
             EXPECT_EQ(destBytes, 0u) << c.name << ", format " << format;
         }
     }
+}
+
+// Task routines as a host might install them (GACL_Task_LaunchRoutine and GACL_Task_WaitRoutine), counting their calls.  Threaded
+// runs each task on a thread of its own, Deferred runs it on the thread that waits for it (as a pool runs a task that hasn't
+// started), and Declined launches none, so GACL runs each task on the calling thread.
+namespace HostTasks
+{
+    enum class Mode { Threaded, Deferred, Declined };
+
+    Mode mode = Mode::Threaded;
+    std::atomic<int> launchCalls{ 0 };
+    std::atomic<int> launched{ 0 };
+    std::atomic<int> waits{ 0 };
+
+    struct Task
+    {
+        PGACL_TASK_FUNCTION function;
+        void* context;
+        std::thread worker;
+    };
+
+    void* Launch(PGACL_TASK_FUNCTION function, void* context)
+    {
+        launchCalls++;
+        if (mode == Mode::Declined)
+        {
+            return nullptr;
+        }
+        launched++;
+        Task* const task = new Task{ function, context };
+        if (mode == Mode::Threaded)
+        {
+            task->worker = std::thread(function, context);
+        }
+        return task;
+    }
+
+    void Wait(void* handle)
+    {
+        waits++;
+        Task* const task = static_cast<Task*>(handle);
+        if (task->worker.joinable())
+        {
+            task->worker.join();
+        }
+        else
+        {
+            task->function(task->context);
+        }
+        delete task;
+    }
+}
+
+// The output doesn't depend on the task routines that run the candidates: it is the same with each HostTasks mode as on GACL's
+// own threads, and with a launch routine but no wait routine, which GACL doesn't call.  BC1 runs the BCn candidate search, BC7
+// (with Split and its content gate) a search of its own.
+TEST(ShuffleCompress, TaskRoutines) {
+    struct RestoreTaskRoutines
+    {
+        ~RestoreTaskRoutines()
+        {
+            GACL_Task_LaunchRoutine = nullptr;
+            GACL_Task_WaitRoutine = nullptr;
+        }
+    } restore;
+
+    const struct
+    {
+        const char* name;
+        HostTasks::Mode mode;
+        PGACL_TASK_WAITROUTINE wait;
+    } cases[] = {
+        { "threaded", HostTasks::Mode::Threaded, &HostTasks::Wait },
+        { "deferred", HostTasks::Mode::Deferred, &HostTasks::Wait },
+        { "declined", HostTasks::Mode::Declined, &HostTasks::Wait },
+        { "no wait routine", HostTasks::Mode::Threaded, nullptr },
+    };
+    const filesystem::path files[] = { BlackboardEraser_albedo_1k_1k_BC1, GetAssetsDirectory() / "BC7mip0" / L"BlackboardEraser_albedo.DDS" };
+
+    for (const filesystem::path& file : files)
+    {
+        // at GACL's default level, on up to 128 KB of the texture
+        GACL_SHUFFLE_TRANSFORM expectedTid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_EXPERIMENTAL;
+        vector<uint8_t> expected;
+        ASSERT_EQ(ValidateRoundTripShuffleCompress(file, expectedTid, true, expected, 0, 128 * 1024), S_OK) << file;
+
+        for (const auto& c : cases)
+        {
+            HostTasks::mode = c.mode;
+            HostTasks::launchCalls = 0;
+            HostTasks::launched = 0;
+            HostTasks::waits = 0;
+            GACL_Task_LaunchRoutine = &HostTasks::Launch;
+            GACL_Task_WaitRoutine = c.wait;
+
+            GACL_SHUFFLE_TRANSFORM tid = GACL_SHUFFLE_TRANSFORM_GROUP_ANY_EXPERIMENTAL;
+            vector<uint8_t> sc;
+            EXPECT_EQ(ValidateRoundTripShuffleCompress(file, tid, true, sc, 0, 128 * 1024), S_OK) << file << ", " << c.name;
+            GACL_Task_LaunchRoutine = nullptr;
+            GACL_Task_WaitRoutine = nullptr;
+
+            EXPECT_EQ(tid, expectedTid) << file << ", " << c.name;
+            EXPECT_TRUE(sc == expected) << file << ", " << c.name;
+            const int launchCalls = HostTasks::launchCalls;
+            const int launched = HostTasks::launched;
+            const int waits = HostTasks::waits;
+            if (c.wait != nullptr)
+            {
+                EXPECT_GT(launchCalls, 0) << file << ", " << c.name;
+            }
+            else
+            {
+                EXPECT_EQ(launchCalls, 0) << file << ", " << c.name;
+            }
+            EXPECT_EQ(launched, c.mode == HostTasks::Mode::Declined ? 0 : launchCalls) << file << ", " << c.name;
+            EXPECT_EQ(waits, launched) << file << ", " << c.name;
+        }
+    }
+}
+
+// The default cleanup routine keeps the context it releases for the thread's next default init, which resets it: settings a host
+// made on the context (here a checksum and a dictionary) don't reach the next stream, which matches a new context's
+TEST(ShuffleCompress, DefaultInitResetsKeptContext) {
+    const vector<uint8_t> src = MakePatternedBuffer(256 * 1024);
+    const SHUFFLE_COMPRESS_PARAMETERS params = { src.size(), DXGI_FORMAT_BC1_UNORM, src.data(), { 19, 1 << 14 } };
+
+    // compresses src with the default routines, after making the host's settings if asked, and returns the context in *used
+    auto compress = [&](bool hostSettings, void** used)
+    {
+        void* context = nullptr;
+        size_t destBytes = 0;
+        vector<uint8_t> dest;
+        EXPECT_EQ(GACL_Compression_DefaultInitRoutine(&context, &destBytes, &params), S_OK);
+        if (context != nullptr)
+        {
+            if (hostSettings)
+            {
+                ZSTD_CCtx* const cctx = static_cast<ZSTD_CCtx*>(context);
+                EXPECT_FALSE(ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)));
+                EXPECT_FALSE(ZSTD_isError(ZSTD_CCtx_loadDictionary(cctx, src.data(), 4096)));
+            }
+            dest.resize(destBytes);
+            EXPECT_EQ(GACL_Compression_DefaultCompressRoutine(context, dest.data(), &destBytes, src.data(), src.size()), S_OK);
+            dest.resize(destBytes);
+            EXPECT_EQ(GACL_Compression_DefaultCleanupRoutine(context), S_OK);
+        }
+        *used = context;
+        return dest;
+    };
+
+    // each thread starts without a kept context
+    vector<uint8_t> expected, withSettings, afterSettings;
+    void* fresh = nullptr;
+    void* first = nullptr;
+    void* second = nullptr;
+    std::thread([&] { expected = compress(false, &fresh); }).join();
+    std::thread([&] {
+        withSettings = compress(true, &first);
+        afterSettings = compress(false, &second);
+    }).join();
+
+    EXPECT_FALSE(withSettings == expected);     // the settings change the stream
+    EXPECT_EQ(second, first);                   // the second init has the context the first cleanup kept
+    EXPECT_TRUE(afterSettings == expected);     // reset as a new context
 }
 
 // A BC7_EX request also tries the curve-only stream (the curved blocks unshuffled, parameter 2 BCNEX_UNSHUFFLED), which

@@ -234,6 +234,21 @@ GACL only knows the zstd level (`CompressSettings.Default`) while all three defa
 makes its level-dependent encoder choices as at the default level: the transforms and searches it only tries above that level, which trade
 decode or encode speed for size, stay off.
 
+Shuffle+Compress runs its candidate transforms concurrently, by default each on a `std::thread` of its own.  A host with a thread pool or
+task system can run them on it instead, by installing both task routines below before its first GACL call.  The launch routine starts
+`function(taskContext)` and returns a handle for it, or `nullptr` to decline the task, which GACL then runs on the calling thread.  The wait
+routine returns once the task has run, and should run the task on the waiting thread if it has not started.  The output doesn't depend on
+which routines run the candidates; shuffle.h describes the routines in full.
+
+```
+typedef void(*PGACL_TASK_FUNCTION) (void* taskContext);
+typedef void* (*PGACL_TASK_LAUNCHROUTINE) (PGACL_TASK_FUNCTION function, void* taskContext);
+typedef void(*PGACL_TASK_WAITROUTINE) (void* task);
+
+extern PGACL_TASK_LAUNCHROUTINE GACL_Task_LaunchRoutine;
+extern PGACL_TASK_WAITROUTINE GACL_Task_WaitRoutine;
+```
+
 ## Space Curves and transforms
 
 Texture data typically exists in linear (row-major) form until it is uploaded to GPU memory.  This means locations within a 2D texture that

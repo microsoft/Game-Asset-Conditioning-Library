@@ -4218,9 +4218,10 @@ namespace SplitIndexPrediction
 // position the K symbols that occur, in descending frequency, are coded as 0..K-1), then transposed into unit planes: byte k of rank r moves to
 // ((k / unit) * n + r) * unit + k % unit.  The scrap bits are grouped per mode: bit j of the rank r block of mode m is at scrapBase[m] + r * bits[m] + j,
 // where scrapBase[m] is the scrap bit total of the modes below m.
-#define ZSTD_STATIC_LINKING_ONLY        // ZSTD_getCParams, ZSTD_CCtx_setCParams
+#define ZSTD_STATIC_LINKING_ONLY        // ZSTD_getCParams, ZSTD_compressionParameters
 #include <zstd.h>
 void GACL_ApplyWindowPolicy(ZSTD_compressionParameters& zParams);    // shuffle.cpp
+size_t GACL_ScratchCompress(void* dst, size_t dstCapacity, const void* src, size_t srcSize, int level, const ZSTD_compressionParameters& cParams);    // shuffle.cpp
 
 struct BC7ModeSplitTrialCache::Impl
 {
@@ -4349,22 +4350,15 @@ namespace SplitSectionLayout
     class Trials
     {
     public:
-        explicit Trials(int level) : m_cctx(ZSTD_createCCtx()), m_level(level) {}
-        ~Trials() { ZSTD_freeCCtx(m_cctx); }
-        Trials(const Trials&) = delete;
-        Trials& operator=(const Trials&) = delete;
+        explicit Trials(int level) : m_level(level) {}
 
         size_t Compressed(const uint8_t* p, size_t n)
         {
-            if (!m_cctx) return n;
             // the level's parameters, capped by GACL's window policy (as zstd_p's level table capped them)
             ZSTD_compressionParameters cp = ZSTD_getCParams(m_level, n, 0);
             GACL_ApplyWindowPolicy(cp);
             m_out.resize(ZSTD_compressBound(n));
-            size_t r = ZSTD_CCtx_reset(m_cctx, ZSTD_reset_session_and_parameters);
-            if (!ZSTD_isError(r)) r = ZSTD_CCtx_setParameter(m_cctx, ZSTD_c_compressionLevel, m_level);
-            if (!ZSTD_isError(r)) r = ZSTD_CCtx_setCParams(m_cctx, cp);
-            if (!ZSTD_isError(r)) r = ZSTD_compress2(m_cctx, m_out.data(), m_out.size(), p, n);
+            const size_t r = GACL_ScratchCompress(m_out.data(), m_out.size(), p, n, m_level, cp);
             return ZSTD_isError(r) ? n : r;
         }
 
@@ -4399,7 +4393,6 @@ namespace SplitSectionLayout
         }
 
     private:
-        ZSTD_CCtx* m_cctx;
         int m_level;
         std::vector<uint8_t> m_out, m_work;
     };
